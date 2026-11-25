@@ -55,7 +55,9 @@ def oauth_login(base: str, email: str, password: str, label: str) -> dict[str, A
     page = c.get("/oauth/authorize?" + urlencode(q))
     csrf_cookie = " ".join(page.headers.get_list("set-cookie"))
     check(f"[{label}] consent page + Secure HttpOnly CSRF cookie",
-          page.status_code == 200 and "Approve" in page.text and "Secure" in csrf_cookie
+          # Two-step consent: sign-in page ("Continue"), then workspace choice ("Approve").
+          page.status_code == 200 and ("Approve" in page.text or "Continue" in page.text)
+          and "Secure" in csrf_cookie
           and "HttpOnly" in csrf_cookie)
     token = re.search(r"name='csrf_token' value='([^']+)'", page.text).group(1)  # type: ignore[union-attr]
 
