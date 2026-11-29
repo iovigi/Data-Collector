@@ -22,6 +22,7 @@ All existing `/api/v1/*` endpoints are preserved. The following extensions were 
 - `GET/PATCH/DELETE /api/v1/saved-queries/{sqid}`
 - `GET/PATCH/DELETE /api/v1/workspaces/{wid}/webhooks/{hookId}`, `POST .../rotate-secret`, `GET .../deliveries`
 - `GET /api/v1/workspaces/{wid}/dashboard/summary`
+  - `job_activity` contains daily job creation counts for the last 30 UTC days, including today. Entries are ordered from oldest to newest and count each job under its current status. The field is `null` without `jobs:read`.
 
 ## Collection deletion (two-step, hard delete)
 - `POST /api/v1/collections/{cid}/prepare-delete` — preflight, no data changes (counted as a **read** by the rate limiter). Returns

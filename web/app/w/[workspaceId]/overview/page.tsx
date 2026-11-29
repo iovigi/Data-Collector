@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api/client";
 import type { DashboardSummary, WorkspaceCapabilities } from "@/lib/api/types";
 import { AppShell } from "@/components/layout/AppShell";
+import { WorkspaceJobCharts } from "@/components/WorkspaceJobCharts";
 import {
   Badge,
   Button,
@@ -35,7 +36,7 @@ export default function WorkspaceOverviewPage() {
     <AppShell workspaceId={wid}>
       <PageHeader
         title="Workspace Overview"
-        subtitle="Live operational counters and recent tenant activity"
+        subtitle="Workspace statistics, job trends, and recent activity"
         actions={
           <>
             {caps?.can_manage_collections && (
@@ -61,16 +62,21 @@ export default function WorkspaceOverviewPage() {
 
       {summaryQuery.data && (
         <div className="space-y-6">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
             <StatCard label="Active Records" value={summaryQuery.data.counts.records_active} />
             <StatCard label="Projects" value={summaryQuery.data.counts.projects} />
             <StatCard label="Collections" value={summaryQuery.data.counts.collections} />
             <StatCard label="Completed Jobs" value={summaryQuery.data.counts.jobs_completed} />
+            <StatCard label="Failed Jobs" value={summaryQuery.data.counts.jobs_failed} />
             <StatCard
               label="Audit Events"
               value={summaryQuery.data.counts.audit_events ?? "Restricted"}
             />
           </div>
+
+          {summaryQuery.data.job_activity && (
+            <WorkspaceJobCharts key={wid} activity={summaryQuery.data.job_activity} />
+          )}
 
           <div className="grid gap-6 lg:grid-cols-2">
             <Card>

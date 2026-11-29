@@ -210,6 +210,15 @@ export interface WebhookDelivery {
   created_at: string;
 }
 
+export interface DashboardJobDay {
+  date: string;
+  completed: number;
+  failed: number;
+  running: number;
+  queued: number;
+  cancelled: number;
+}
+
 export interface DashboardSummary {
   workspace_id: string;
   counts: {
@@ -222,6 +231,7 @@ export interface DashboardSummary {
   };
   recent_projects: Project[];
   recent_jobs: JobItem[];
+  job_activity: DashboardJobDay[] | null;
 }
 
 export interface PrepareDeleteCollectionResponse {

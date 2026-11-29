@@ -642,6 +642,39 @@ class AdminExtensionService:
         )
         return [s for d in docs if (s := serialize_doc(d)) is not None]
 
+    def _dashboard_job_activity(self, workspace_id: str) -> list[dict[str, Any]]:
+        """Bucket job creation dates in UTC, with the current state of each job."""
+        today = utc_now().replace(hour=0, minute=0, second=0, microsecond=0)
+        start = today - timedelta(days=29)
+        states = ("completed", "failed", "running", "queued", "cancelled")
+        days = {
+            (start + timedelta(days=offset)).date().isoformat(): dict.fromkeys(states, 0)
+            for offset in range(30)
+        }
+        for bucket in self._db.jobs.aggregate(
+            [
+                {
+                    "$match": {
+                        "workspace_id": workspace_id,
+                        "state": {"$in": list(states)},
+                        "created_at": {"$gte": start, "$lt": today + timedelta(days=1)},
+                    }
+                },
+                {
+                    "$group": {
+                        "_id": {
+                            "day": {"$dateToString": {"format": "%Y-%m-%d", "date": "$created_at"}},
+                            "state": "$state",
+                        },
+                        "count": {"$sum": 1},
+                    }
+                },
+            ]
+        ):
+            key = bucket["_id"]
+            days[key["day"]][key["state"]] = bucket["count"]
+        return [{"date": date, **counts} for date, counts in days.items()]
+
     # ── Dashboard Summary ─────────────────────────────────────────────────────
     def dashboard_summary(self, actor: Actor, workspace_id: str) -> dict[str, Any]:
         role_str = self._workspaces.get_membership_role(workspace_id, actor.principal_id)
@@ -675,4 +708,7 @@ class AdminExtensionService:
             },
             "recent_projects": projects,
             "recent_jobs": recent_jobs,
+            "job_activity": (
+                self._dashboard_job_activity(workspace_id) if Scope.JOBS_READ in scopes else None
+            ),
         }

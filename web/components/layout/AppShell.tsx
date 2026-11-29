@@ -185,18 +185,18 @@ export function AppShell({
 
       {/* Main area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-[hsl(var(--border))] bg-[hsl(var(--surface-elevated))] px-4 lg:px-6">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--surface-elevated))] px-4 lg:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <button
               type="button"
               aria-label="Open navigation"
               onClick={() => setMobileOpen(true)}
-              className="rounded p-1.5 hover:bg-[hsl(var(--muted))] lg:hidden"
+              className="shrink-0 rounded p-1.5 hover:bg-[hsl(var(--muted))] lg:hidden"
             >
               <Menu className="h-5 w-5" />
             </button>
             {wsListQuery.data && wsListQuery.data.items.length > 0 && (
-              <label className="flex items-center gap-2 text-sm">
+              <label className="flex min-w-0 items-center gap-2 text-sm">
                 <span className="hidden text-xs font-medium text-[hsl(var(--muted-foreground))] sm:inline">
                   Workspace
                 </span>
@@ -204,7 +204,7 @@ export function AppShell({
                   aria-label="Switch workspace"
                   value={workspaceId ?? ""}
                   onChange={(e) => handleSwitchWorkspace(e.target.value)}
-                  className="h-8 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-2.5 text-sm font-medium"
+                  className="h-8 min-w-0 truncate rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))] px-2.5 text-sm font-medium"
                 >
                   {wsListQuery.data.items.map((ws) => (
                     <option key={ws.id} value={ws.id}>
@@ -216,7 +216,7 @@ export function AppShell({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               aria-label="Toggle color theme"
@@ -226,7 +226,7 @@ export function AppShell({
               {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
             {meQuery.data?.email && (
-              <span className="hidden text-xs text-[hsl(var(--muted-foreground))] md:inline">
+              <span className="hidden max-w-40 truncate text-xs text-[hsl(var(--muted-foreground))] md:inline">
                 {meQuery.data.email}
               </span>
             )}

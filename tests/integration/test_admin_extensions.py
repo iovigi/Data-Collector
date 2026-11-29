@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import fakeredis
 import mongomock
 import pytest
@@ -247,3 +249,51 @@ def test_lifecycle_trash_jobs_audit_saved_queries_webhooks_and_summary(s1_ctx):
     summary = client.get(f"/api/v1/workspaces/{wid}/dashboard/summary", headers=h_owner)
     assert summary.status_code == 200
     assert summary.get_json()["counts"]["projects"] == 1
+
+
+def test_dashboard_job_activity_groups_current_states_by_creation_day(s1_ctx, monkeypatch):
+    client, h_owner, _, h_outsider, _, _ = s1_ctx
+    wid = client.post(
+        "/api/v1/workspaces", json={"slug": "job-charts", "name": "Job charts"}, headers=h_owner
+    ).get_json()["id"]
+    today = datetime(2026, 11, 29, tzinfo=UTC)
+    monkeypatch.setattr("data_collector.services.admin_ext_service.utc_now", lambda: today)
+    db = client.application.extensions["container"].mongo.db
+    db.jobs.insert_many(
+        [
+            {"workspace_id": wid, "state": "completed", "created_at": today},
+            {"workspace_id": wid, "state": "failed", "created_at": today},
+            {
+                "workspace_id": wid,
+                "state": "running",
+                "created_at": today - timedelta(days=29),
+            },
+            {"workspace_id": wid, "state": "queued", "created_at": today - timedelta(days=30)},
+            {"workspace_id": "another-workspace", "state": "completed", "created_at": today},
+        ]
+    )
+
+    route = f"/api/v1/workspaces/{wid}/dashboard/summary"
+    assert client.get(route, headers=h_outsider).status_code == 404
+    response = client.get(route, headers=h_owner)
+    assert response.status_code == 200
+    days = response.get_json()["job_activity"]
+    assert len(days) == 30
+    assert days[0] == {
+        "date": "2026-10-31",
+        "running": 1,
+        "queued": 0,
+        "failed": 0,
+        "completed": 0,
+        "cancelled": 0,
+    }
+    assert days[-2]["date"] == "2026-11-28"
+    assert sum(value for key, value in days[-2].items() if key != "date") == 0
+    assert days[-1] == {
+        "date": "2026-11-29",
+        "running": 0,
+        "queued": 0,
+        "failed": 1,
+        "completed": 1,
+        "cancelled": 0,
+    }
