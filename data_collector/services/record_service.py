@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
+import unicodedata
+from threading import BoundedSemaphore
 from typing import Any
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError as JsonSchemaValidationError
+from pymongo.errors import ExecutionTimeout
 
 from data_collector.config import Settings
 from data_collector.domain.exceptions import (
@@ -15,11 +19,13 @@ from data_collector.domain.exceptions import (
     NotFoundError,
     PayloadTooLargeError,
     QueryNotIndexedError,
+    ServiceUnavailableError,
     ValidationError,
 )
 from data_collector.domain.identities import Actor, Scope
 from data_collector.infrastructure.crypto import hash_token
 from data_collector.infrastructure.logging import get_request_id
+from data_collector.infrastructure.repositories.base import serialize_doc
 from data_collector.infrastructure.repositories.record_repo import RecordRepository
 from data_collector.infrastructure.repositories.tenant_repo import IdempotencyRepository
 from data_collector.services.audit_service import AuditService
@@ -38,6 +44,24 @@ from data_collector.services.search_planner import plan_search
 _RESERVED_DATA_KEYS = frozenset(
     {"_id", "workspace_id", "project_id", "collection_id", "created_at", "created_by"}
 )
+
+
+_TEXT_SCAN_BATCH_SIZE = 200
+_MAX_TEXT_QUERY_LENGTH = 200
+
+
+def _fold_text(text: str) -> str:
+    return unicodedata.normalize("NFC", text).casefold()
+
+
+def _contains_text(value: Any, needle: str) -> bool:
+    if isinstance(value, str):
+        return needle in _fold_text(value)
+    if isinstance(value, dict):
+        return any(_contains_text(child, needle) for child in value.values())
+    if isinstance(value, list):
+        return any(_contains_text(child, needle) for child in value)
+    return False
 
 
 def _sanitize_data_keys(data: dict[str, Any]) -> None:
@@ -89,6 +113,7 @@ class RecordService:
         audit: AuditService,
     ) -> None:
         self._settings = settings
+        self._text_scan_slots = BoundedSemaphore(2)
         self._collections = collections
         self._records = records
         self._idempotency = idempotency
@@ -322,6 +347,7 @@ class RecordService:
         collection_id: str,
         *,
         filter_ast: dict[str, Any] | None = None,
+        text: str | None = None,
         sort: list[dict[str, str]] | None = None,
         fields: list[str] | None = None,
         limit: int | None = None,
@@ -364,6 +390,11 @@ class RecordService:
             )
         )
         sort_dir = 1 if sort_dir_str == "asc" else -1
+
+        if text is not None:
+            if filter_ast is not None or fields is not None or sort_field_public != "created_at":
+                raise ValidationError("Text search uses creation date sort and full record values")
+            return self._search_text(col, text, page_size, sort_dir_str, cursor)
 
         mongo_filter = compile_filter(filter_ast, allowed_fields=allowed)
         plan = plan_search(
@@ -434,6 +465,95 @@ class RecordService:
             "next_cursor": next_cursor,
             "has_more": has_more,
             "limit": page_size,
+        }
+
+    def _search_text(
+        self,
+        collection: dict[str, Any],
+        text: str,
+        page_size: int,
+        direction: str,
+        cursor: str | None,
+    ) -> dict[str, Any]:
+        text = text.strip()
+        if not text or len(text) > _MAX_TEXT_QUERY_LENGTH:
+            raise ValidationError(f"Enter 1–{_MAX_TEXT_QUERY_LENGTH} characters to search")
+
+        workspace_id = collection["workspace_id"]
+        project_id = collection["project_id"]
+        collection_id = collection["id"]
+        needle = _fold_text(text)
+        signature = query_signature(
+            workspace_id, collection_id, {"text": needle}, "created_at", direction
+        )
+        secret = self._settings.jwt_secret_key
+        sort_dir = 1 if direction == "asc" else -1
+        cursor_filter = (
+            decode_cursor(
+                cursor=cursor,
+                secret=secret,
+                expected_sig=signature,
+                sort_field="created_at",
+                sort_direction=sort_dir,
+            )
+            if cursor
+            else None
+        )
+        timeout_ms = min(
+            self._settings.structured_search_max_time_ms, self._settings.max_query_time_ms
+        )
+        if not self._text_scan_slots.acquire(blocking=False):
+            raise ServiceUnavailableError("Text search is busy. Try again shortly.")
+
+        # Read one extra record to distinguish an exhausted collection from a full page.
+        items: list[dict[str, Any]] = []
+        last_scanned: dict[str, Any] | None = None
+        checked = 0
+        has_more = False
+        deadline = time.monotonic() + timeout_ms / 1000
+        try:
+            with self._records.scan_created_page(
+                workspace_id=workspace_id,
+                project_id=project_id,
+                collection_id=collection_id,
+                direction=sort_dir,
+                limit=_TEXT_SCAN_BATCH_SIZE + 1,
+                cursor_filter=cursor_filter,
+                max_time_ms=timeout_ms,
+            ) as records:
+                for record in records:
+                    if (
+                        checked == _TEXT_SCAN_BATCH_SIZE
+                        or len(items) == page_size
+                        or (checked and time.monotonic() >= deadline)
+                    ):
+                        has_more = True
+                        break
+                    checked += 1
+                    last_scanned = record
+                    if _contains_text(record.get("data"), needle):
+                        serialized = serialize_doc(record)
+                        if serialized is not None:
+                            items.append(serialized)
+        except ExecutionTimeout as exc:
+            raise ServiceUnavailableError("Text search timed out. Try again shortly.") from exc
+        finally:
+            self._text_scan_slots.release()
+
+        next_cursor = None
+        if has_more and last_scanned is not None:
+            next_cursor = encode_cursor(
+                secret=secret,
+                sig=signature,
+                sort_value=last_scanned["created_at"],
+                last_id=str(last_scanned["_id"]),
+            )
+        return {
+            "items": items,
+            "has_more": has_more,
+            "next_cursor": next_cursor,
+            "limit": page_size,
+            "scanned": checked,
         }
 
     def count_records(

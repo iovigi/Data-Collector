@@ -3,6 +3,7 @@ import { useParams } from "@/lib/router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api/client";
 import type { JobItem, WorkspaceCapabilities } from "@/lib/api/types";
+import { downloadExport } from "@/components/ExportDownloads";
 import { AppShell } from "@/components/layout/AppShell";
 import { useToast } from "@/components/providers";
 import {
@@ -134,9 +135,7 @@ export default function JobsPage() {
                         <Button
                           size="sm"
                           variant="secondary"
-                          onClick={() =>
-                            window.open(`/api/backend/jobs/${j.id}/result`, "_blank", "noopener")
-                          }
+                          onClick={() => downloadExport(j.id)}
                         >
                           Download
                         </Button>

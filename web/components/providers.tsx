@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError } from "@/lib/api/errors";
+import { ExportDownloadsProvider } from "./ExportDownloads";
 
 type Theme = "light" | "dark";
 
@@ -87,7 +88,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <QueryClientProvider client={queryClient}>
       <ThemeContext.Provider value={{ theme, toggleTheme }}>
         <ToastContext.Provider value={{ toast }}>
-          {children}
+          <ExportDownloadsProvider toast={toast}>{children}</ExportDownloadsProvider>
           <div
             aria-live="polite"
             className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm"

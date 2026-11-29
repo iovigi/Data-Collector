@@ -17,6 +17,8 @@ Existing Safe Query DSL endpoint, now gated by `search_planner.py`:
 - Supports `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `exists`, `array_contains`, `between`, `and`, `or`, `not`.
 - Rejects broad `contains` regex queries when `STRUCTURED_SEARCH_BLOCK_BROAD_CONTAINS=true` with `422 QUERY_NOT_INDEXED`.
 
+An optional `text` value (1–200 characters) searches record string values, including nested objects and arrays, for a literal case-insensitive substring. This mode uses the existing tenant-scoped creation-date index and accepts `created_at` ascending or descending, newest first by default. Each request checks at most 200 active records. `scanned` reports the number checked, and an empty page with `has_more: true` can be continued using `next_cursor`. Structured filters and field projections are separate from this mode.
+
 ## 5. `POST /api/v1/collections/{cid}/records/fulltext`
 Request: `{ "query": "...", "fields": ["..."], "limit": 25, "cursor": null, "sort": "relevance" }`.
 - Returns `503 SEARCH_INDEX_NOT_READY` when reads are disabled, the collection has no confirmed backfill, or the external engine is unavailable.

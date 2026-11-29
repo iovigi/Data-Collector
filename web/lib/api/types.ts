@@ -94,6 +94,7 @@ export type SafeFilterNode =
   | { field: string; op: FilterOp; value: unknown };
 
 export interface SearchRecordsResponse {
+  scanned?: number;
   items: RecordItem[];
   next_cursor: string | null;
   has_more: boolean;

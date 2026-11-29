@@ -1,6 +1,6 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import DataExplorerPage from "@/app/w/[workspaceId]/collections/[collectionId]/data/page";
@@ -73,4 +73,56 @@ it("pages through full-text separately from structured results and exposes the e
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   expect(screen.getByRole("dialog", { name: "Edit record" })).toBeInTheDocument();
   expect(screen.getByLabelText("Record JSON data")).toHaveValue('{\n  "title": "First result"\n}');
+});
+
+it("automatically keeps searching older batches and restarts when creation order changes", async () => {
+  const requestBodies: Array<{ text?: string; sort: Array<{ direction: string }>; cursor: string | null }> = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = String(input);
+    let body: unknown = {};
+    if (url.endsWith("/capabilities")) {
+      body = { features: {} };
+    } else if (url.endsWith("/records/search")) {
+      const request = JSON.parse(String(init?.body));
+      requestBodies.push(request);
+      if (request.text && request.sort[0].direction === "desc" && !request.cursor) {
+        body = { items: [], has_more: true, next_cursor: "older", scanned: 200 };
+      } else {
+        const title = request.cursor ? "Older match" : request.text ? "Oldest first" : "Default record";
+        body = { items: [{ id: title, data: { title }, version: 1 }], has_more: false };
+      }
+    } else if (url.endsWith("/collections/logs")) {
+      body = { slug: "logs", schema_json: { properties: { title: { type: "string" } } } };
+    }
+    return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/w/example/collections/logs/data"]}>
+        <Routes>
+          <Route path="/w/:workspaceId/collections/:collectionId/data" element={<DataExplorerPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+  await screen.findByText("Default record");
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search record text" }), {
+    target: { value: "literal (text)" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  expect(await screen.findByText(/200 checked/)).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByText("Older match")).toBeInTheDocument(), { timeout: 4000 });
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Sort by creation date" }), {
+    target: { value: "asc" },
+  });
+  await waitFor(() => expect(screen.getByText("Oldest first")).toBeInTheDocument());
+  expect(requestBodies.filter((request) => request.text).map((request) => [
+    request.text, request.sort[0]?.direction, request.cursor,
+  ])).toEqual([
+    ["literal (text)", "desc", null],
+    ["literal (text)", "desc", "older"],
+    ["literal (text)", "asc", null],
+  ]);
 });

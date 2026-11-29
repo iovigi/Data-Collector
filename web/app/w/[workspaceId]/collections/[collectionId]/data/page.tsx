@@ -7,7 +7,7 @@ import {
   useReactTable,
   type ColumnDef,
 } from "@tanstack/react-table";
-import { ChevronDown, Download, Eye, Pencil, Plus, RefreshCw, RotateCcw, Trash2, Upload } from "lucide-react";
+import { ChevronDown, Download, Eye, Pencil, Plus, RefreshCw, RotateCcw, Search, Trash2, Upload } from "lucide-react";
 import { apiFetch } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import type {
@@ -31,6 +31,7 @@ import { FieldVisibilityPicker, discoverRecordPaths } from "@/components/data/Fi
 import { FullTextSearchBar } from "@/components/data/FullTextSearchBar";
 import { NestedValuePreview, getNestedValue } from "@/components/data/NestedValuePreview";
 import { RecordDetailDrawer } from "@/components/data/RecordDetailDrawer";
+import { useExportDownloads } from "@/components/ExportDownloads";
 import { useToast } from "@/components/providers";
 import {
   Button,
@@ -53,6 +54,56 @@ interface FilterRow {
 }
 
 const PAGE_SIZE = 25;
+const TEXT_SCAN_INTERVAL_MS = 2000;
+
+function waitForNextTextBatch(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    function abort() {
+      window.clearTimeout(timer);
+      reject(signal.reason);
+    }
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, TEXT_SCAN_INTERVAL_MS);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
+async function searchRecords(
+  collectionId: string,
+  { text, filter, sort, cursor }: {
+    text: string | null;
+    filter: SafeFilterNode | null;
+    sort: "asc" | "desc";
+    cursor: string | null;
+  },
+  signal: AbortSignal,
+  onScanned: (count: number) => void,
+): Promise<SearchRecordsResponse> {
+  let scanned = 0;
+  while (true) {
+    signal.throwIfAborted();
+    const page = await apiFetch<SearchRecordsResponse>(`/collections/${collectionId}/records/search`, {
+      method: "POST",
+      body: {
+        ...(text ? { text } : { filter }),
+        sort: [{ field: "created_at", direction: sort }],
+        limit: PAGE_SIZE,
+        cursor,
+      },
+      signal,
+    });
+    if (!text) return page;
+    signal.throwIfAborted();
+    scanned += page.scanned ?? 0;
+    onScanned(scanned);
+    if (page.items.length || !page.next_cursor) return { ...page, scanned };
+
+    cursor = page.next_cursor;
+    await waitForNextTextBatch(signal);
+  }
+}
 const DATE_FIELDS = new Set(["created_at", "updated_at"]);
 const FILTER_OPS: FilterOp[] = [
   "eq",
@@ -189,6 +240,7 @@ export default function DataExplorerPage() {
 function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { trackExport } = useExportDownloads();
 
   // Filter & cursor pagination state
   const [logic, setLogic] = useState<"and" | "or">("and");
@@ -199,7 +251,14 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
   const [trashCursorStack, setTrashCursorStack] = useState<Array<string | null>>([null]);
   const trashCursor = trashCursorStack[trashCursorStack.length - 1] ?? null;
   const [tab, setTab] = useState<"active" | "trash">("active");
-  const [searchMode, setSearchMode] = useState<"structured" | "fulltext">("structured");
+  const [searchMode, setSearchMode] = useState<"text" | "structured" | "fulltext">("text");
+  const [textDraft, setTextDraft] = useState("");
+  const [appliedText, setAppliedText] = useState("");
+  const [textScanProgress, setTextScanProgress] = useState(0);
+  const [textSearchStopped, setTextSearchStopped] = useState(false);
+  const [dateSort, setDateSort] = useState<"asc" | "desc">("desc");
+  const textQuery = searchMode === "text" ? appliedText || null : null;
+  const structuredFilter = searchMode === "structured" ? appliedFilter : null;
   const [fulltextQueryText, setFulltextQueryText] = useState<string | null>(null);
   const [fulltextDraft, setFulltextDraft] = useState("");
   const [fulltextCursorStack, setFulltextCursorStack] = useState<Array<string | null>>([null]);
@@ -299,20 +358,25 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
     retry: false,
   });
 
+  const recordsKey = ["records", wid, cid, textQuery, structuredFilter, dateSort, currentCursor];
   const searchQuery = useQuery({
-    queryKey: ["records", wid, cid, JSON.stringify(appliedFilter), currentCursor],
-    queryFn: () =>
-      apiFetch<SearchRecordsResponse>(`/collections/${cid}/records/search`, {
-        method: "POST",
-        body: {
-          filter: appliedFilter,
-          sort: [{ field: "created_at", direction: "desc" }],
-          limit: PAGE_SIZE,
-          cursor: currentCursor,
-        },
-      }),
-    enabled: tab === "active" && searchMode === "structured",
-    placeholderData: keepPreviousData,
+    queryKey: recordsKey,
+    queryFn: ({ signal }) => {
+      if (textQuery) {
+        setTextScanProgress(0);
+        setTextSearchStopped(false);
+      }
+      return searchRecords(cid, {
+        text: textQuery,
+        filter: structuredFilter,
+        sort: dateSort,
+        cursor: currentCursor,
+      }, signal, setTextScanProgress);
+    },
+    enabled: tab === "active" && !isFulltext && !textSearchStopped,
+    refetchOnWindowFocus: !textQuery,
+    refetchOnReconnect: !textQuery,
+    ...(textQuery ? { retry: false } : {}),
   });
 
   const trashQuery = useQuery({
@@ -411,7 +475,7 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
       toast({ title: "Delete failed", description: err.message, variant: "error" }),
   });
 
-  const restoreMutation = useMutation({
+  const { mutate: restoreRecord, isPending: isRestoring } = useMutation({
     mutationFn: (rid: string) =>
       apiFetch<RecordItem>(`/collections/${cid}/records/${rid}/restore`, { method: "POST" }),
     onSuccess: () => {
@@ -423,16 +487,14 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
   });
 
   const exportMutation = useMutation({
-    mutationFn: (fmt: "csv" | "jsonl") =>
+    mutationFn: () =>
       apiFetch<JobItem>(`/collections/${cid}/exports`, {
         method: "POST",
-        body: { format: fmt, filter: appliedFilter },
+        body: { format: "csv", filter: structuredFilter },
       }),
     onSuccess: (job) => {
-      toast({ title: `Export ${job.state}`, description: `Job ID: ${job.id}`, variant: "success" });
-      if (job.state === "completed") {
-        window.open(`/api/backend/jobs/${job.id}/result`, "_blank", "noopener");
-      }
+      queryClient.invalidateQueries({ queryKey: ["jobs", wid] });
+      trackExport(job);
     },
     onError: (err: Error) =>
       toast({ title: "Export failed", description: err.message, variant: "error" }),
@@ -536,6 +598,7 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
   const caps = capsQuery.data?.features;
 
   const currentQuery = tab === "trash" ? trashQuery : isFulltext ? fulltextQuery : searchQuery;
+  const currentSearchStopped = tab === "active" && textQuery && textSearchStopped;
   const activeRows: RecordItem[] = useMemo(() => {
     if (isFulltext) return (fulltextQuery.data?.items ?? []).map((hit) => hit.record);
     return (tab === "trash" ? trashQuery.data?.items : searchQuery.data?.items) ?? [];
@@ -546,7 +609,7 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
     [fulltextQuery.data]
   );
   const canEdit = tab === "active" && caps?.can_write_records === true;
-  const canExport = tab === "active" && !isFulltext && caps?.can_export;
+  const canExport = tab === "active" && caps?.can_export;
   const canImport = tab === "active" && caps?.can_create_jobs;
   const canDeleteCollection = tab === "active" && caps?.can_delete_collections;
 
@@ -611,8 +674,8 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={restoreMutation.isPending}
-                    onClick={() => restoreMutation.mutate(rec.id)}
+                    disabled={isRestoring}
+                    onClick={() => restoreRecord(rec.id)}
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     Restore
@@ -623,6 +686,18 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
                 …{rec.id.slice(-8)} · v{rec.version}
               </div>
             </div>
+          );
+        },
+      },
+      {
+        id: "created",
+        header: "Created",
+        cell: ({ row }) => {
+          const date = new Date(row.original.created_at);
+          return Number.isNaN(date.getTime()) ? null : (
+            <time className="whitespace-nowrap text-xs" dateTime={row.original.created_at}>
+              {date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+            </time>
           );
         },
       },
@@ -649,7 +724,7 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
         ),
       }] : []),
     ];
-  }, [visibleColumns, canEdit, caps, tab, restoreMutation, isFulltext, fulltextHits]);
+  }, [visibleColumns, canEdit, caps, tab, restoreRecord, isRestoring, isFulltext, fulltextHits]);
 
   const pageStack = tab === "trash" ? trashCursorStack : isFulltext ? fulltextCursorStack : cursorStack;
   const setPageStack = tab === "trash"
@@ -677,6 +752,19 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
               onRefresh={() => refreshCountMutation.mutate()}
               refreshing={refreshCountMutation.isPending}
             />
+            {canExport && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={exportMutation.isPending}
+                onClick={() => exportMutation.mutate()}
+              >
+                <Download className="h-3.5 w-3.5" />
+                {exportMutation.isPending
+                  ? "Starting export…"
+                  : textQuery || isFulltext ? "Download collection CSV" : "Download CSV"}
+              </Button>
+            )}
             {caps?.can_write_records && (
               <Button size="sm" onClick={() => setOpenCreate(true)}>
                 <Plus className="h-3.5 w-3.5" />
@@ -710,7 +798,12 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
           size="sm"
           variant={tab === "trash" ? "primary" : "ghost"}
           aria-pressed={tab === "trash"}
-          onClick={() => setTab("trash")}
+          onClick={() => {
+            if (textQuery && searchQuery.isFetching) {
+              void queryClient.cancelQueries({ queryKey: recordsKey, exact: true });
+            }
+            setTab("trash");
+          }}
         >
           Trash
         </Button>
@@ -720,12 +813,28 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
       {tab === "active" && (
         <Card className="mb-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--border))] pb-2">
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                size="sm"
+                variant={searchMode === "text" ? "primary" : "secondary"}
+                aria-pressed={searchMode === "text"}
+                onClick={() => {
+                  if (searchMode !== "text") setCursorStack([null]);
+                  setTextSearchStopped(false);
+                  setSearchMode("text");
+                }}
+              >
+                Text search
+              </Button>
               <Button
                 size="sm"
                 variant={searchMode === "structured" ? "primary" : "secondary"}
                 aria-pressed={searchMode === "structured"}
-                onClick={() => setSearchMode("structured")}
+                onClick={() => {
+                  if (searchMode !== "structured") setCursorStack([null]);
+                  setTextSearchStopped(false);
+                  setSearchMode("structured");
+                }}
               >
                 Structured Filters
               </Button>
@@ -733,7 +842,12 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
                 size="sm"
                 variant={searchMode === "fulltext" ? "primary" : "secondary"}
                 aria-pressed={isFulltext}
-                onClick={() => setSearchMode("fulltext")}
+                onClick={() => {
+                  if (textQuery && searchQuery.isFetching) {
+                    void queryClient.cancelQueries({ queryKey: recordsKey, exact: true });
+                  }
+                  setSearchMode("fulltext");
+                }}
               >
                 Full-text Search
               </Button>
@@ -765,6 +879,44 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
                 setFulltextCursorStack([null]);
               }}
             />
+          ) : searchMode === "text" ? (
+            <form
+              className="flex flex-wrap items-center gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const text = textDraft.trim();
+                if (text === appliedText && currentCursor === null) {
+                  void searchQuery.refetch();
+                }
+                setAppliedText(text);
+                setTextSearchStopped(false);
+                setCursorStack([null]);
+              }}
+            >
+              <Input
+                type="search"
+                aria-label="Search record text"
+                placeholder="Search text in records"
+                maxLength={200}
+                value={textDraft}
+                onChange={(event) => setTextDraft(event.target.value)}
+                className="min-w-0 basis-full sm:flex-1"
+              />
+              <Button type="submit" disabled={!textDraft.trim()}>
+                <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                Search
+              </Button>
+              {(textDraft || textQuery) && (
+                <Button type="button" variant="ghost" onClick={() => {
+                  setTextDraft("");
+                  setAppliedText("");
+                  setTextSearchStopped(false);
+                  setCursorStack([null]);
+                }}>
+                  Clear
+                </Button>
+              )}
+            </form>
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -947,8 +1099,19 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
         <div className="w-full min-w-0 text-sm font-medium sm:w-auto sm:flex-1" aria-live="polite">
           {isFulltext
             ? fulltextQueryText && <span className="break-words">Results for <strong>{fulltextQueryText}</strong></span>
-            : tab === "trash" ? "Deleted records" : "Records"}
+            : textQuery ? <span className="break-words">Results for <strong>{textQuery}</strong></span>
+              : tab === "trash" ? "Deleted records" : "Records"}
         </div>
+        {tab === "active" && !isFulltext && (
+          <Select aria-label="Sort by creation date" value={dateSort} onChange={(event) => {
+            setDateSort(event.target.value === "asc" ? "asc" : "desc");
+            setTextSearchStopped(false);
+            setCursorStack([null]);
+          }}>
+            <option value="desc">Date · Newest first</option>
+            <option value="asc">Date · Oldest first</option>
+          </Select>
+        )}
         <FieldVisibilityPicker
           availablePaths={discoveredPaths}
           visibleColumns={visibleColumns}
@@ -960,7 +1123,7 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
         >
           Schema (v{colQuery.data?.schema_version ?? 1})
         </Link>
-        {(canExport || canImport || canDeleteCollection) && (
+        {(canImport || canDeleteCollection) && (
           <div
             className="relative"
             onBlur={(e) => {
@@ -979,15 +1142,6 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
             </Button>
             {showActions && (
               <div className="absolute right-0 z-30 mt-1 flex w-40 flex-col rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--surface-elevated))] p-1 shadow-lg">
-                {canExport && (
-                  <Button size="sm" variant="ghost" className="justify-start" onClick={() => {
-                    setShowActions(false);
-                    exportMutation.mutate("csv");
-                  }}>
-                    <Download className="h-3.5 w-3.5" />
-                    Export CSV
-                  </Button>
-                )}
                 {canImport && (
                   <Button size="sm" variant="ghost" className="justify-start" onClick={() => {
                     setShowActions(false);
@@ -1013,17 +1167,37 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
       </div>
 
       {/* Records Table */}
-      {currentQuery.isLoading && <SkeletonTable rows={6} />}
+      {tab === "active" && textQuery && (searchQuery.isFetching || textSearchStopped) && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <p aria-live="polite" className="text-sm text-[hsl(var(--muted-foreground))]">
+            {textSearchStopped ? "Search stopped." : "Searching records…"}
+            {textScanProgress > 0 && ` ${textScanProgress.toLocaleString()} checked.`}
+          </p>
+          {!textSearchStopped && (
+            <Button size="sm" variant="secondary" onClick={() => {
+              setTextSearchStopped(true);
+              void queryClient.cancelQueries({ queryKey: recordsKey, exact: true });
+            }}>
+              Stop search
+            </Button>
+          )}
+        </div>
+      )}
+      {currentQuery.isLoading && !currentSearchStopped && <SkeletonTable rows={6} />}
       {currentQuery.isError && (!isFulltext || fulltextQueryText) && (
         <ErrorState error={currentQuery.error} onRetry={() => currentQuery.refetch()} />
       )}
 
-      {currentQuery.isSuccess && activeRows.length === 0 && (
+      {currentQuery.isSuccess && activeRows.length === 0 && !currentQuery.isFetching && !currentSearchStopped && (
         <EmptyState
           title={isFulltext && currentQuery.data?.has_more
             ? "No available records on this page"
             : tab === "active" ? "No records match" : "Trash is empty"}
-          description={isFulltext
+          description={textQuery
+            ? pageStack.length > 1
+              ? "No further matches in this direction."
+              : "Try a different search term."
+            : isFulltext
             ? currentQuery.data?.has_more
               ? "Some indexed matches are no longer available. Continue to the next page."
               : "Try different words or check the index coverage above."
@@ -1086,7 +1260,10 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
               size="sm"
               variant="secondary"
               disabled={pageStack.length <= 1 || currentQuery.isFetching}
-              onClick={() => setPageStack((s) => s.slice(0, -1))}
+              onClick={() => {
+                setTextSearchStopped(false);
+                setPageStack((s) => s.slice(0, -1));
+              }}
             >
               Previous
             </Button>
@@ -1101,7 +1278,10 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
               }
               onClick={() => {
                 const next = currentQuery.data?.next_cursor;
-                if (next) setPageStack((s) => [...s, next]);
+                if (next) {
+                  setTextSearchStopped(false);
+                  setPageStack((s) => [...s, next]);
+                }
               }}
             >
               Next

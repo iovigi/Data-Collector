@@ -9,6 +9,7 @@ import contextlib
 from typing import Any
 
 from pymongo import ASCENDING, DESCENDING, ReturnDocument
+from pymongo.cursor import Cursor
 from pymongo.database import Database
 
 from data_collector.domain.entities import utc_now
@@ -195,6 +196,40 @@ class RecordRepository:
         with contextlib.suppress(TypeError, NotImplementedError):
             cur = cur.max_time_ms(max_time_ms)
         return [s for d in cur if (s := serialize_doc(d)) is not None]
+
+    def scan_created_page(
+        self,
+        *,
+        workspace_id: str,
+        project_id: str,
+        collection_id: str,
+        direction: int,
+        limit: int,
+        cursor_filter: dict[str, Any] | None,
+        max_time_ms: int,
+    ) -> Cursor[dict[str, Any]]:
+        query = {
+            **self._scope(workspace_id, project_id, collection_id),
+            "deleted_at": None,
+            **(cursor_filter or {}),
+        }
+        return (
+            self._col.find(query)
+            .hint(
+                [
+                    ("workspace_id", ASCENDING),
+                    ("project_id", ASCENDING),
+                    ("collection_id", ASCENDING),
+                    ("deleted_at", ASCENDING),
+                    ("created_at", DESCENDING),
+                    ("_id", DESCENDING),
+                ]
+            )
+            .sort([("created_at", direction), ("_id", direction)])
+            .limit(limit)
+            .batch_size(16)
+            .max_time_ms(max_time_ms)
+        )
 
     def count(
         self,
