@@ -15,7 +15,15 @@ Install Docker with the Compose plugin. From the repository root, copy the envir
 cp .env.example .env
 ```
 
-Set unique values in `.env` for `JWT_SECRET_KEY`, `INTENT_SECRET_KEY`, and `WEB_SESSION_SECRET`. Generate each value separately with `python -c "import secrets; print(secrets.token_hex(32))"`. Add `http://127.0.0.1:8000` to the comma-separated `ALLOWED_ORIGINS` list so the web console can sign in. For local MCP with the built-in OAuth server, set `MCP_PUBLIC_URL=http://127.0.0.1:8001/mcp` and `AUTH_ISSUER=http://127.0.0.1:8001`.
+Set unique values in `.env` for `JWT_SECRET_KEY`, `INTENT_SECRET_KEY`, and `WEB_SESSION_SECRET`. Generate each value separately with `python -c "import secrets; print(secrets.token_hex(32))"`.
+
+For local use, set the allowed browser origins as a JSON array and point the built-in OAuth issuer to the local MCP server.
+
+```dotenv
+ALLOWED_ORIGINS=["http://127.0.0.1:8000","http://localhost:3000"]
+MCP_PUBLIC_URL=http://127.0.0.1:8001/mcp
+AUTH_ISSUER=http://127.0.0.1:8001
+```
 
 ```bash
 docker compose up -d --build
@@ -23,7 +31,7 @@ docker compose exec api data-collector ensure-indexes
 docker compose exec api data-collector admin bootstrap --email admin@example.com
 ```
 
-The bootstrap command prompts for a password. Open the [web console](http://127.0.0.1:8000/), sign in, and create a workspace, project, and collection.
+The bootstrap command prompts for a password of at least 12 characters. Open the [web console](http://127.0.0.1:8000/), sign in, and create a workspace, project, and collection.
 
 | Service | Local address |
 | --- | --- |
