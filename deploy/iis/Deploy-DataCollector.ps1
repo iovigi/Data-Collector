@@ -231,7 +231,7 @@ Copy-Item "$RepoPath\deploy\__init__.py" "$rel\app\deploy\" ; Copy-Item "$RepoPa
 Step 'Virtual environment'
 Run "`"$BasePython`" -m venv `"$rel\venv`"" | Out-Null
 Run "`"$rel\venv\Scripts\python.exe`" -m pip install -q --disable-pip-version-check --upgrade pip" | Out-Null
-Run "`"$rel\venv\Scripts\python.exe`" -m pip install -q --disable-pip-version-check `"$RepoPath[iis]`"" | Out-Null
+Run "`"$rel\venv\Scripts\python.exe`" -m pip install -q --disable-pip-version-check `"$RepoPath[iis,sources]`"" | Out-Null
 Run "`"$rel\venv\Scripts\python.exe`" -m pip check" | Out-Null
 Run "`"$rel\venv\Scripts\python.exe`" -m compileall -q `"$rel\app`"" | Out-Null
 
