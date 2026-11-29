@@ -4,7 +4,7 @@ Open a collection in Data Explorer and use **Change source** to set the view tha
 
 Existing collections and new collections open their stored MongoDB records until a manager changes the selection. The selection is saved in `collection_source_bindings`, keyed by collection ID. Switching sources leaves the collection's stored data, schema and indexes in place. Choose **Stored MongoDB records** in the picker to restore it as the default.
 
-External sources are read-only. The collection's normal record, import, export, search and MCP endpoints operate on stored MongoDB records. External browsing uses the separate source rows endpoint.
+The source selector opens a read-only view. The collection's normal record, import, export, search and MCP endpoints operate on stored MongoDB records. Use [Data pipelines](DATA_PIPELINES.md) for writes to configured destinations and SQL schema management. The pipeline guide covers the MySQL and SQL Server connectors.
 
 ## Configure connectors
 

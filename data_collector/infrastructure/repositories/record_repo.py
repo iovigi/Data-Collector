@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 from typing import Any
 
+from bson import ObjectId
 from pymongo import ASCENDING, DESCENDING, ReturnDocument
 from pymongo.cursor import Cursor
 from pymongo.database import Database
@@ -196,6 +197,38 @@ class RecordRepository:
         with contextlib.suppress(TypeError, NotImplementedError):
             cur = cur.max_time_ms(max_time_ms)
         return [s for d in cur if (s := serialize_doc(d)) is not None]
+
+    def stream_active_by_id(
+        self,
+        *,
+        workspace_id: str,
+        project_id: str,
+        collection_id: str,
+        after: ObjectId | None,
+        limit: int,
+    ) -> Cursor[dict[str, Any]]:
+        query: dict[str, Any] = {
+            **self._scope(workspace_id, project_id, collection_id),
+            "deleted_at": None,
+        }
+        if after is not None:
+            query["_id"] = {"$gt": after}
+        return (
+            self._col.find(query)
+            .hint(
+                [
+                    ("workspace_id", ASCENDING),
+                    ("project_id", ASCENDING),
+                    ("collection_id", ASCENDING),
+                    ("deleted_at", ASCENDING),
+                    ("_id", ASCENDING),
+                ]
+            )
+            .sort("_id", ASCENDING)
+            .limit(limit)
+            .batch_size(1)
+            .max_time_ms(5000)
+        )
 
     def scan_created_page(
         self,

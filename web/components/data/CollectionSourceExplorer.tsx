@@ -16,6 +16,8 @@ const sourceTypes: Record<DataSource["kind"], string> = {
   azure_blob: "Azure Blob Storage",
   google_drive: "Google Drive",
   postgresql: "PostgreSQL",
+  mysql: "MySQL",
+  sqlserver: "SQL Server",
   mongodb: "External MongoDB",
   custom: "Custom adapter",
   unavailable: "Unavailable",

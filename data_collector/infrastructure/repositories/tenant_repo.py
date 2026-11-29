@@ -498,6 +498,8 @@ class JobRepository:
         error_summary: str | None = None,
         started_at: Any = None,
         finished_at: Any = None,
+        expected_state: str | None = None,
+        expected_type: str | None = None,
     ) -> dict[str, Any] | None:
         updates: dict[str, Any] = {"state": state}
         if progress is not None:
@@ -512,8 +514,13 @@ class JobRepository:
             updates["started_at"] = started_at
         if finished_at is not None:
             updates["finished_at"] = finished_at
+        query: dict[str, Any] = {"_id": to_object_id(job_id, "job_id")}
+        if expected_state is not None:
+            query["state"] = expected_state
+        if expected_type is not None:
+            query["type"] = expected_type
         doc = self._col.find_one_and_update(
-            {"_id": to_object_id(job_id, "job_id")},
+            query,
             {"$set": updates},
             return_document=ReturnDocument.AFTER,
         )

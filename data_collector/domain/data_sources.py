@@ -25,6 +25,7 @@ class FileSource(SourceConfig):
 class LocalFileSource(FileSource):
     kind: Literal["local_file"]
     path: str = Field(min_length=1, max_length=2048)
+    writable: bool = False
 
 
 class AzureBlobSource(FileSource):
@@ -40,18 +41,37 @@ class GoogleDriveSource(FileSource):
     file_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,200}$")
 
 
-class PostgreSQLSource(SourceConfig):
-    kind: Literal["postgresql"]
+class SQLSource(SourceConfig):
+    kind: Literal["postgresql", "mysql", "sqlserver"]
     dsn_env: SecretName
-    db_schema: Identifier = "public"
+    db_schema: Identifier
     table: Identifier
     key: Identifier
     key_type: Literal["integer", "text", "uuid"] = "integer"
+    write_dsn_env: SecretName | None = None
+    allow_schema_changes: bool = False
+    admin_dsn_env: SecretName | None = None
+    provision_database: Identifier | None = None
+
+
+class PostgreSQLSource(SQLSource):
+    kind: Literal["postgresql"]
+    db_schema: Identifier = "public"
+
+
+class MySQLSource(SQLSource):
+    kind: Literal["mysql"]
+
+
+class SQLServerSource(SQLSource):
+    kind: Literal["sqlserver"]
+    db_schema: Identifier = "dbo"
 
 
 class MongoDBSource(SourceConfig):
     kind: Literal["mongodb"]
     uri_env: SecretName
+    write_uri_env: SecretName | None = None
     database: str = Field(min_length=1, max_length=63)
     collection: str = Field(min_length=1, max_length=255)
     id_type: Literal["object_id", "integer", "text"] = "object_id"
@@ -66,6 +86,8 @@ ConfiguredSource = Annotated[
     | AzureBlobSource
     | GoogleDriveSource
     | PostgreSQLSource
+    | MySQLSource
+    | SQLServerSource
     | MongoDBSource
     | CustomSource,
     Field(discriminator="kind"),

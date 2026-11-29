@@ -91,6 +91,7 @@ export function AppShell({
         { href: `/w/${workspaceId}/overview`, label: "Overview", icon: LayoutDashboard },
         { href: `/w/${workspaceId}/projects`, label: "Projects", icon: FolderKanban },
         { href: `/w/${workspaceId}/collections`, label: "Collections", icon: Database },
+        { href: `/w/${workspaceId}/pipelines`, label: "Data pipelines", icon: Database },
         { href: `/w/${workspaceId}/jobs`, label: "Jobs", icon: Briefcase },
         { href: `/w/${workspaceId}/keys`, label: "API Keys", icon: KeyRound },
         { href: `/w/${workspaceId}/mcp`, label: "MCP Connections", icon: Cpu },

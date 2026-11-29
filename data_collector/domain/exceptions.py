@@ -69,6 +69,12 @@ class SearchBackendUnavailableError(DomainError):
     mcp_code = "TEMPORARY_UNAVAILABLE"
 
 
+class BatchRolledBackError(ValidationError):
+    """The destination confirmed rollback before any commit was attempted."""
+
+    code = "BATCH_ROLLED_BACK"
+
+
 class BadRequestError(DomainError):
     code = "BAD_REQUEST"
     http_status = 400

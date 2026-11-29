@@ -64,7 +64,7 @@ export interface DataSource {
   id: string | null;
   name: string;
   kind: "builtin_mongodb" | "local_file" | "azure_blob" | "google_drive" |
-    "postgresql" | "mongodb" | "custom" | "unavailable";
+    "postgresql" | "mysql" | "sqlserver" | "mongodb" | "custom" | "unavailable";
 }
 
 export interface DataSourceRows {
@@ -118,7 +118,7 @@ export interface JobItem {
   id: string;
   workspace_id: string;
   initiator_id: string;
-  type: "import" | "export";
+  type: "import" | "export" | "etl";
   state: "queued" | "running" | "completed" | "failed" | "cancelled";
   progress: { processed: number; succeeded: number; failed: number; total: number };
   params: Record<string, unknown>;

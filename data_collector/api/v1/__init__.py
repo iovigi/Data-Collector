@@ -15,6 +15,7 @@ from data_collector.api.v1.jobs import jobs_bp
 from data_collector.api.v1.keys import keys_bp
 from data_collector.api.v1.m11 import m11_bp
 from data_collector.api.v1.mcp_access import mcp_access_bp
+from data_collector.api.v1.pipelines import pipelines_bp
 from data_collector.api.v1.projects import projects_bp
 from data_collector.api.v1.records import records_bp
 from data_collector.api.v1.search_diagnostics import search_diagnostics_bp
@@ -26,6 +27,7 @@ def create_v1_blueprint() -> Blueprint:
     v1.register_blueprint(auth_bp)
     v1.register_blueprint(workspaces_bp)
     v1.register_blueprint(projects_bp)
+    v1.register_blueprint(pipelines_bp)
     v1.register_blueprint(collections_bp)
     v1.register_blueprint(counts_bp)
     v1.register_blueprint(fulltext_bp)

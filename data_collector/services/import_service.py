@@ -269,5 +269,12 @@ class ImportService:
         require_workspace_membership(actor, job["workspace_id"], role, Scope.JOBS_CREATE)
         if job["state"] in {"completed", "failed", "cancelled"}:
             return job
+        if job["type"] == "etl":
+            updated = self._jobs.update_state(
+                job_id, "cancelled", finished_at=utc_now(), expected_state="queued"
+            )
+            if updated is None:
+                raise ConflictError("Only queued ETL jobs can be cancelled")
+            return updated
         updated = self._jobs.update_state(job_id, "cancelled", finished_at=utc_now())
         return updated or job

@@ -26,9 +26,12 @@ from data_collector.domain.data_sources import (
     GoogleDriveSource,
     LocalFileSource,
     MongoDBSource,
+    MySQLSource,
     PostgreSQLSource,
+    SQLServerSource,
 )
 from data_collector.domain.exceptions import (
+    AuthorizationError,
     ConflictError,
     PayloadTooLargeError,
     ServiceUnavailableError,
@@ -262,7 +265,7 @@ class PostgreSQLAdapter:
 class MongoDBAdapter:
     source: MongoDBSource
 
-    def _id(self, value: Any) -> ObjectId | int | str:
+    def _coerce_id(self, value: Any) -> ObjectId | int | str:
         if self.source.id_type == "object_id" and isinstance(value, (str, ObjectId)):
             try:
                 return ObjectId(value)
@@ -279,7 +282,7 @@ class MongoDBAdapter:
         raise ValidationError("The MongoDB source key does not match its configured type")
 
     def read_page(self, *, position: Any, limit: int) -> SourcePage:
-        query = {"_id": {"$gt": self._id(position)}} if position is not None else {}
+        query = {"_id": {"$gt": self._coerce_id(position)}} if position is not None else {}
         timeout = _TIMEOUT_SECONDS * 1000
         client: MongoClient[Any]
         try:
@@ -303,12 +306,43 @@ class MongoDBAdapter:
                 ) as cursor:
 
                     def continuation(row: dict[str, Any], _count: int) -> str | int:
-                        last = self._id(row["_id"])
+                        last = self._coerce_id(row["_id"])
                         return str(last) if isinstance(last, ObjectId) else last
 
                     return _collect_page(cursor, limit, continuation)
         except PyMongoError as exc:
             raise ServiceUnavailableError("Unable to read the configured MongoDB source") from exc
+
+    def insert_rows(self, columns: list[str], rows: list[tuple[Any, ...]]) -> None:
+        from pymongo.write_concern import WriteConcern
+
+        if self.source.write_uri_env is None:
+            raise AuthorizationError("This MongoDB source has no write credentials")
+        docs = [dict(zip(columns, row, strict=True)) for row in rows]
+        for doc in docs:
+            doc["_id"] = self._coerce_id(doc["_id"])
+        timeout = _TIMEOUT_SECONDS * 1000
+        client: MongoClient[dict[str, Any]]
+        try:
+            with (
+                MongoClient(
+                    _credential(self.source.write_uri_env),
+                    serverSelectionTimeoutMS=timeout,
+                    connectTimeoutMS=timeout,
+                    timeoutMS=15000,
+                ) as client,
+                client.start_session() as session,
+                session.start_transaction(write_concern=WriteConcern("majority")),
+            ):
+                destination: Collection[dict[str, Any]] = client[self.source.database][
+                    self.source.collection
+                ]
+                destination.insert_many(docs, ordered=True, session=session)
+        except PyMongoError as exc:
+            raise ServiceUnavailableError(
+                "The MongoDB destination rejected the batch. Check its replica set, "
+                "write permissions and record keys before retrying."
+            ) from exc
 
 
 def build_source_adapter(
@@ -331,6 +365,10 @@ def build_source_adapter(
             )
         case PostgreSQLSource():
             return PostgreSQLAdapter(source)
+        case MySQLSource() | SQLServerSource():
+            from data_collector.infrastructure.sql_sources import SQLReadAdapter
+
+            return SQLReadAdapter(source)
         case MongoDBSource():
             return MongoDBAdapter(source)
         case CustomSource():

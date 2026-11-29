@@ -28,6 +28,13 @@ from data_collector.api.schemas import (
     UpdateCollectionRequest,
     UpdateRecordRequest,
 )
+from data_collector.domain.pipelines import (
+    ColumnDefinition,
+    ForeignKey,
+    PipelineDefinition,
+    PipelineRunRequest,
+    SchemaOperation,
+)
 
 _MODELS: list[type[BaseModel]] = [
     LoginRequest,
@@ -48,9 +55,17 @@ _MODELS: list[type[BaseModel]] = [
     AggregateRequest,
     DistinctValuesRequest,
     HistogramRequest,
+    PipelineDefinition,
+    PipelineRunRequest,
+    SchemaOperation,
+    ColumnDefinition,
+    ForeignKey,
 ]
 
 _ENDPOINT_BODY_MAP: dict[str, str] = {
+    "api_v1.pipelines_v1.create_pipeline": "PipelineDefinition",
+    "api_v1.pipelines_v1.submit_pipeline": "PipelineRunRequest",
+    "api_v1.pipelines_v1.manage_source_schema": "SchemaOperation",
     "api_v1.auth_v1.login": "LoginRequest",
     "api_v1.auth_v1.refresh": "RefreshRequest",
     "api_v1.auth_v1.logout": "RefreshRequest",

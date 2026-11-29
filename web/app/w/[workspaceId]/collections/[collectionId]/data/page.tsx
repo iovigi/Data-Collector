@@ -762,6 +762,11 @@ function DataExplorer({
               onRefresh={() => refreshCountMutation.mutate()}
               refreshing={refreshCountMutation.isPending}
             />
+            {caps?.can_manage_collections && (
+              <Link href={`/w/${wid}/pipelines?collection=${cid}`} className="text-sm underline">
+                Create pipeline
+              </Link>
+            )}
             {canExport && (
               <Button
                 size="sm"

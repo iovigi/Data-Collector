@@ -230,8 +230,8 @@ class ExportService:
 
     def get_export_result(self, actor: Actor, job_id: str) -> tuple[Path, str, str]:
         job = self._jobs.get_by_id(job_id)
-        if job is None:
-            raise NotFoundError("Job not found")
+        if job is None or job["type"] != "export":
+            raise NotFoundError("Export job not found")
         role = self._workspaces.get_membership_role(job["workspace_id"], actor.principal_id)
         require_workspace_membership(actor, job["workspace_id"], role, Scope.EXPORT_READ)
         if job["state"] != "completed" or not job.get("output_ref"):

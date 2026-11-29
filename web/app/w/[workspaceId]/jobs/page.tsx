@@ -70,6 +70,7 @@ export default function JobsPage() {
               <option value="">All types</option>
               <option value="import">Import</option>
               <option value="export">Export</option>
+              <option value="etl">ETL</option>
             </Select>
             <Select
               aria-label="Filter by job state"
@@ -140,7 +141,7 @@ export default function JobsPage() {
                           Download
                         </Button>
                       )}
-                      {canCreate && (j.state === "queued" || j.state === "running") && (
+                      {canCreate && (j.state === "queued" || (j.state === "running" && j.type !== "etl")) && (
                         <Button
                           size="sm"
                           variant="danger"

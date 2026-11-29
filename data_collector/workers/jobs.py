@@ -19,3 +19,11 @@ def run_export_job(job_id: str) -> dict:
         return container.export_service.execute_export_job(job_id)
     finally:
         container.close()
+
+
+def run_pipeline_job(job_id: str) -> dict:
+    container = build_container()
+    try:
+        return container.pipelines.execute(job_id)
+    finally:
+        container.close()

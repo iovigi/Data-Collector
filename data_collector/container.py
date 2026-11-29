@@ -49,6 +49,7 @@ from data_collector.services.m11_service import (
     WebhookService,
 )
 from data_collector.services.mcp_access_service import McpAccessService
+from data_collector.services.pipeline_service import PipelineService
 from data_collector.services.record_service import RecordService
 from data_collector.services.search_indexer import SearchIndexer
 
@@ -73,6 +74,7 @@ class Container:
     auth_service: AuthService
     collection_service: CollectionService
     collection_sources: CollectionSourceService
+    pipelines: PipelineService
     collection_deletion: CollectionDeletionService
     record_service: RecordService
     import_service: ImportService
@@ -270,6 +272,16 @@ def build_container(
             settings=cfg,
             db=db,
             collections=collection_service,
+            audit=audit_service,
+            adapters=source_adapters,
+        ),
+        pipelines=PipelineService(
+            db=db,
+            settings=cfg,
+            workspaces=workspaces,
+            collections=collection_service,
+            records=records,
+            jobs=jobs,
             audit=audit_service,
             adapters=source_adapters,
         ),
