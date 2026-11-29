@@ -256,3 +256,94 @@ def test_fulltext_backfill_hydration_and_soft_delete_suppression() -> None:
     tools = list_tool_names()
     assert "dc_get_collection_count" in tools
     assert "dc_fulltext_search" in tools
+
+
+def test_text_search_reads_nested_values_in_creation_order_without_fulltext(monkeypatch) -> None:
+    from datetime import UTC, datetime
+
+    from bson import ObjectId
+    from data_collector.services import record_service
+
+    monkeypatch.setattr(record_service, "_TEXT_SCAN_BATCH_SIZE", 2)
+    settings = Settings(
+        app_env="test",
+        jwt_secret_key="test-jwt-secret-key-at-least-32-chars!!",
+        fulltext_search_enabled=False,
+    )
+    app = create_app(
+        settings,
+        mongo_client=mongomock.MongoClient(),
+        redis_client=fakeredis.FakeRedis(),
+        ensure_indexes=True,
+    )
+    client = app.test_client()
+    token = _register_and_login(app, client, "text-search@example.com")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    def post(path: str, body: dict, status: int = 200) -> dict:
+        response = client.post(f"/api/v1/{path}", json=body, headers=headers)
+        assert response.status_code == status, response.get_json()
+        return response.get_json()
+
+    workspace = post("workspaces", {"slug": "text", "name": "Text"}, 201)
+    project = post(f"workspaces/{workspace['id']}/projects", {"slug": "text", "name": "Text"}, 201)
+    collection = post(
+        f"projects/{project['id']}/collections", {"slug": "text", "schema_json": {}}, 201
+    )
+    other = post(f"projects/{project['id']}/collections", {"slug": "other", "schema_json": {}}, 201)
+    source = app.extensions["container"].mongo.db.records
+
+    def record(day: int, data: dict, cid: str = collection["id"], deleted: bool = False) -> str:
+        date = datetime(2026, 11, day, tzinfo=UTC)
+        oid = ObjectId()
+        source.insert_one(
+            {
+                "_id": oid,
+                "workspace_id": workspace["id"],
+                "project_id": project["id"],
+                "collection_id": cid,
+                "created_at": date,
+                "deleted_at": date if deleted else None,
+                "data": data,
+            }
+        )
+        return str(oid)
+
+    oldest = record(1, {"message": "СОФИЯ (dns)"})
+    newer = record(2, {"values": [{"text": "София (DNS) connection"}]})
+    same_date = record(2, {"text": "Event: София (DNS)"})
+    record(3, {"София (DNS)": "only a field name"})
+    record(4, {"text": "Unrelated"})
+    record(5, {"text": "София (DNS)"}, deleted=True)
+    record(6, {"text": "София (DNS)"}, cid=other["id"])
+
+    endpoint = f"collections/{collection['id']}/records/search"
+    query = {"text": "  софия (dns)  ", "limit": 1}
+    first = post(endpoint, query)
+    assert first["items"] == []
+    assert first["scanned"] == 2
+    assert first["has_more"] is True
+    cursor = first["next_cursor"]
+    post(endpoint, {**query, "text": "different", "cursor": cursor}, 422)
+    post(
+        endpoint,
+        {**query, "sort": [{"field": "created_at", "direction": "asc"}], "cursor": cursor},
+        422,
+    )
+    post(f"collections/{other['id']}/records/search", {**query, "cursor": cursor}, 422)
+
+    for expected in (same_date, newer, oldest):
+        page = post(endpoint, {**query, "cursor": cursor})
+        assert [row["id"] for row in page["items"]] == [expected]
+        cursor = page["next_cursor"]
+    assert cursor is None
+
+    asc = post(endpoint, {**query, "sort": [{"field": "created_at", "direction": "asc"}]})
+    assert [row["id"] for row in asc["items"]] == [oldest]
+    assert asc["has_more"] is True
+
+    outsider = _register_and_login(app, client, "text-outsider@example.com")
+    unauthorized = client.post(
+        f"/api/v1/{endpoint}", json=query, headers={"Authorization": f"Bearer {outsider}"}
+    )
+    assert unauthorized.status_code in (403, 404)

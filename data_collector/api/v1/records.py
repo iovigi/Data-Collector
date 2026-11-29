@@ -66,6 +66,7 @@ def search_records(cid: str) -> ResponseReturnValue:
         actor,
         cid,
         filter_ast=dto.filter,
+        text=dto.text,
         sort=sort_list,
         fields=dto.fields,
         limit=dto.limit,

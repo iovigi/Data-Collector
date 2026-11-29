@@ -28,6 +28,7 @@ import {
 import { apiAuthPost, apiFetch } from "@/lib/api/client";
 import type { MeResponse, Workspace, WorkspaceCapabilities } from "@/lib/api/types";
 import { useTheme } from "@/components/providers";
+import { useExportDownloads } from "@/components/ExportDownloads";
 
 export function AppShell({
   workspaceId,
@@ -40,6 +41,7 @@ export function AppShell({
   const router = useRouter();
   const queryClient = useQueryClient();
   const { theme, toggleTheme } = useTheme();
+  const { clearExports } = useExportDownloads();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -66,6 +68,7 @@ export function AppShell({
   }, [meQuery.isError, pathname, router]);
 
   async function handleLogout() {
+    clearExports();
     await apiAuthPost("/api/auth/logout").catch(() => {});
     queryClient.clear();
     router.replace("/login");

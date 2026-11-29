@@ -78,6 +78,7 @@ class SortSpec(BaseModel):
 
 
 class SearchRecordsRequest(BaseModel):
+    text: str | None = Field(default=None, min_length=1, max_length=200)
     filter: dict[str, Any] | None = None
     sort: list[SortSpec] | None = None
     fields: list[str] | None = None
