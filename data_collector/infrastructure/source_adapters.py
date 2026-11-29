@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -78,7 +77,9 @@ def _collect_page(
 
 
 def _credential(env_name: str) -> str:
-    value = os.environ.get(env_name)
+    from data_collector.infrastructure.source_registry import resolve_credential
+
+    value = resolve_credential(env_name)
     if not value:
         raise ServiceUnavailableError("The source credentials are not configured")
     return value
@@ -135,7 +136,7 @@ def _azure_blob(source: AzureBlobSource, max_bytes: int) -> bytes:
         raise ServiceUnavailableError("Unable to read the configured Azure blob") from exc
 
 
-def _google_drive(source: GoogleDriveSource, max_bytes: int) -> bytes:
+def google_token(source: GoogleDriveSource, *, write: bool = False) -> str:
     try:
         import requests
         from google.auth.exceptions import GoogleAuthError
@@ -147,7 +148,7 @@ def _google_drive(source: GoogleDriveSource, max_bytes: int) -> bytes:
     try:
         auth = Credentials.from_service_account_info(
             json.loads(_credential(source.credentials_env)),
-            scopes=["https://www.googleapis.com/auth/drive.readonly"],
+            scopes=["https://www.googleapis.com/auth/drive" + ("" if write else ".readonly")],
         )
         with requests.Session() as session:
             request = Request(session=session)
@@ -160,11 +161,23 @@ def _google_drive(source: GoogleDriveSource, max_bytes: int) -> bytes:
                     },
                 )
             )
+        if not auth.token:
+            raise ValueError("Missing Google access token")
+        return str(auth.token)
+    except (GoogleAuthError, ValueError, TypeError, KeyError) as exc:
+        raise ServiceUnavailableError("Could not authenticate to Google Drive") from exc
+
+
+def _google_drive(source: GoogleDriveSource, max_bytes: int) -> bytes:
+    if not source.file_id:
+        raise ValidationError("Configure a Google Drive file ID for reads")
+    token = google_token(source)
+    try:
         with httpx.stream(
             "GET",
             f"https://www.googleapis.com/drive/v3/files/{source.file_id}",
             params={"alt": "media", "supportsAllDrives": "true"},
-            headers={"Authorization": f"Bearer {auth.token}"},
+            headers={"Authorization": f"Bearer {token}"},
             timeout=_TIMEOUT_SECONDS,
         ) as response:
             response.raise_for_status()
@@ -174,7 +187,7 @@ def _google_drive(source: GoogleDriveSource, max_bytes: int) -> bytes:
                     raise PayloadTooLargeError("The source file exceeds the configured size limit")
                 content.extend(chunk)
             return bytes(content)
-    except (GoogleAuthError, httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+    except httpx.HTTPError as exc:
         raise ServiceUnavailableError("Unable to read the configured Google Drive file") from exc
 
 

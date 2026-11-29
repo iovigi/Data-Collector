@@ -28,6 +28,12 @@ from data_collector.api.schemas import (
     UpdateCollectionRequest,
     UpdateRecordRequest,
 )
+from data_collector.api.v1.data_sources import (
+    MongoSettingsRequest,
+    SourceAppendRequest,
+    SourceFileRequest,
+    SourceSettingsRequest,
+)
 from data_collector.domain.pipelines import (
     ColumnDefinition,
     ForeignKey,
@@ -55,6 +61,10 @@ _MODELS: list[type[BaseModel]] = [
     AggregateRequest,
     DistinctValuesRequest,
     HistogramRequest,
+    SourceSettingsRequest,
+    SourceAppendRequest,
+    SourceFileRequest,
+    MongoSettingsRequest,
     PipelineDefinition,
     PipelineRunRequest,
     SchemaOperation,
@@ -63,6 +73,10 @@ _MODELS: list[type[BaseModel]] = [
 ]
 
 _ENDPOINT_BODY_MAP: dict[str, str] = {
+    "api_v1.data_sources_v1.save_source_settings": "SourceSettingsRequest",
+    "api_v1.data_sources_v1.append_source_rows": "SourceAppendRequest",
+    "api_v1.data_sources_v1.put_source_file": "SourceFileRequest",
+    "api_v1.data_sources_v1.change_deployment_mongo": "MongoSettingsRequest",
     "api_v1.pipelines_v1.create_pipeline": "PipelineDefinition",
     "api_v1.pipelines_v1.submit_pipeline": "PipelineRunRequest",
     "api_v1.pipelines_v1.manage_source_schema": "SchemaOperation",

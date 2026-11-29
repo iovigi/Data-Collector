@@ -242,3 +242,56 @@ def test_mcp_response_size_cap():
     capped = cap_tool_response(big, max_bytes=4096)
     assert capped["truncated"] is True
     assert len(capped["items"]) < 20
+
+
+async def test_mcp_source_settings_require_explicit_scope(mcp_ctx, tmp_path):
+    container, owner, _, wid, _, _ = mcp_ctx
+    container.data_sources.registry.path = tmp_path / "mcp-sources.sqlite"
+    container.data_sources.registry.settings.collection_source_file_root = str(tmp_path / "files")
+    mcp = build_mcp_server(container)
+    from data_collector.domain.identities import Scope
+
+    def caller(scopes, writes):
+        return Actor(
+            principal_id=owner,
+            principal_type=PrincipalType.OAUTH_CLIENT,
+            workspace_id=wid,
+            scopes=frozenset(scopes),
+            is_mcp=True,
+            mcp_allow_writes=writes,
+        )
+
+    args = {"workspace_id": wid, "source_id": "file"}
+    setup = {
+        **args,
+        "definition": {
+            "kind": "local_file",
+            "name": "MCP file",
+            "path": f"{wid}/incoming.csv",
+            "format": "csv",
+            "writable": True,
+        },
+    }
+    set_mcp_actor(caller({Scope.RECORDS_READ, Scope.RECORDS_WRITE}, True))
+    denied = _parse_tool_result(await mcp.call_tool("dc_save_source", setup))
+    assert denied["error"]["code"] == "FORBIDDEN"
+
+    scopes = {Scope.RECORDS_READ, Scope.RECORDS_WRITE, Scope.SOURCES_MANAGE}
+    set_mcp_actor(caller(scopes, False))
+    denied = _parse_tool_result(await mcp.call_tool("dc_save_source", setup))
+    assert denied["error"]["code"] == "FORBIDDEN"
+
+    set_mcp_actor(caller(scopes, True))
+    assert _parse_tool_result(await mcp.call_tool("dc_save_source", setup))["ok"]
+    made = _parse_tool_result(
+        await mcp.call_tool(
+            "dc_create_source_file",
+            {
+                **args,
+                "content_base64": "bmFtZQpUZXN0Cg==",
+            },
+        )
+    )
+    assert made["ok"] and made["bytes"] == 10
+    rows = _parse_tool_result(await mcp.call_tool("dc_source_rows", args))
+    assert rows["items"] == [{"name": "Test"}]

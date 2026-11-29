@@ -53,6 +53,7 @@ from data_collector.infrastructure.source_adapters import (
     _collect_page,
     build_source_adapter,
 )
+from data_collector.infrastructure.source_registry import SourceRegistry
 from data_collector.infrastructure.sql_sources import insert_rows, schema_operation
 from data_collector.services.audit_service import AuditService
 from data_collector.services.collection_service import CollectionService
@@ -75,10 +76,12 @@ class PipelineService:
         jobs: JobRepository,
         audit: AuditService,
         adapters: Mapping[str, SourceAdapter] | None = None,
+        registry: SourceRegistry | None = None,
     ) -> None:
         self._definitions = db.etl_pipelines
         self._claims = db.etl_batch_claims
         self._settings = settings
+        self._registry = registry or SourceRegistry(settings)
         self._workspaces = workspaces
         self._collections = collections
         self._records = records
@@ -97,7 +100,7 @@ class PipelineService:
             raise AuthorizationError("This operation requires workspace-wide access")
 
     def _source(self, workspace_id: str, source_id: str) -> ConfiguredSource:
-        source = self._settings.collection_sources.get(source_id)
+        source = self._registry.get(workspace_id, source_id)
         if source is None or source.workspace_id != workspace_id:
             raise NotFoundError("Source not found in this workspace")
         return source
@@ -129,7 +132,7 @@ class PipelineService:
                     and bool(definition.admin_dsn_env)
                 ),
             }
-            for source_id, definition in self._settings.collection_sources.items()
+            for source_id, definition in self._registry.entries(workspace_id).items()
             if definition.workspace_id == workspace_id
         ]
 
@@ -475,7 +478,11 @@ class PipelineService:
             reader = partial(self._read_stored, seed)
         else:
             raise NotFoundError("Pipeline input not found")
-        rows, next_position = self._extract(definition, reader, target, position)
+        if source and definition.source_id:
+            with self._registry.activate(workspace_id, definition.source_id, source):
+                rows, next_position = self._extract(definition, reader, target, position)
+        else:
+            rows, next_position = self._extract(definition, reader, target, position)
         next_cursor = (
             encode_cursor(secret=secret, sig=signature, sort_value=next_position, last_id="")
             if next_position is not None
@@ -502,12 +509,13 @@ class PipelineService:
                     "This batch was already claimed. Check its job before retrying."
                 ) from exc
             try:
-                if isinstance(target, SQLSource):
-                    insert_rows(target, list(definition.fields), rows)
-                elif isinstance(target, MongoDBSource):
-                    MongoDBAdapter(target).insert_rows(list(definition.fields), rows)
-                elif isinstance(target, LocalFileSource):
-                    csv_name = self._write_csv(target, list(definition.fields), rows, job["id"])
+                with self._registry.activate(workspace_id, definition.target_id, target):
+                    if isinstance(target, SQLSource):
+                        insert_rows(target, list(definition.fields), rows)
+                    elif isinstance(target, MongoDBSource):
+                        MongoDBAdapter(target).insert_rows(list(definition.fields), rows)
+                    elif isinstance(target, LocalFileSource):
+                        csv_name = self._write_csv(target, list(definition.fields), rows, job["id"])
             except (BatchRolledBackError, ValidationError):
                 self._claims.delete_one({"_id": claim_id, "job_id": job["id"]})
                 raise
@@ -526,7 +534,8 @@ class PipelineService:
             raise ValidationError("Schema operations require a SQL source")
         if request.apply:
             self._authorize(actor, workspace_id, Scope.JOBS_CREATE)
-        statement = schema_operation(source, request)
+        with self._registry.activate(workspace_id, source_id, source):
+            statement = schema_operation(source, request)
         if request.apply:
             self._audit.record(
                 tenant=workspace_id,

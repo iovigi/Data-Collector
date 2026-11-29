@@ -36,7 +36,9 @@ MCP_OAUTH_SCOPES: list[str] = [
 ]
 SUPPORTED_OAUTH_SCOPES: frozenset[str] = frozenset(MCP_OAUTH_SCOPES)
 DEFAULT_CLIENT_SCOPES: list[str] = ["workspace:read", "collection:read", "records:read"]
-WRITE_OAUTH_SCOPES: frozenset[str] = frozenset({"records:write", "records:delete", "jobs:create"})
+WRITE_OAUTH_SCOPES: frozenset[str] = frozenset(
+    {"records:write", "records:delete", "jobs:create", "sources:manage"}
+)
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 GRANT_LAST_USED_THROTTLE = timedelta(seconds=60)
 

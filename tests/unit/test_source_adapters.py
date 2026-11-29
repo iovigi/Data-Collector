@@ -55,3 +55,63 @@ def test_google_drive_streams_uploaded_file_with_read_only_credentials(monkeypat
     small_adapter = build_source_adapter(source, file_root="", max_file_bytes=8)
     with pytest.raises(PayloadTooLargeError):
         small_adapter.read_page(position=None, limit=1)
+
+
+def test_azure_file_creation_requires_an_absent_blob(monkeypatch) -> None:
+    from contextlib import nullcontext
+
+    azure = pytest.importorskip("azure.storage.blob")
+    from data_collector.domain.data_sources import AzureBlobSource
+    from data_collector.infrastructure.provider_files import create_file
+
+    seen = []
+
+    class Client:
+        def upload_blob(self, content, **kwargs):
+            seen.append((content, kwargs))
+
+    def connect(secret, container, blob, **kwargs):
+        assert secret == "synthetic"
+        assert container == "reports"
+        assert blob == "daily.csv"
+        return nullcontext(Client())
+
+    monkeypatch.setenv("AZ_SYNTHETIC", "synthetic")
+    monkeypatch.setattr(azure.BlobClient, "from_connection_string", connect)
+    source = AzureBlobSource(
+        kind="azure_blob",
+        workspace_id="0123456789abcdef01234567",
+        name="Azure",
+        format="csv",
+        connection_env="AZ_SYNTHETIC",
+        container="reports",
+        blob="daily.csv",
+        writable=True,
+    )
+    assert create_file(source, "", None, b"header\nrow") == "daily.csv"
+    assert seen == [(b"header\nrow", {"overwrite": False, "timeout": 5})]
+
+
+def test_drive_file_creation_targets_the_configured_folder(monkeypatch) -> None:
+    from data_collector.infrastructure import provider_files
+
+    monkeypatch.setattr(provider_files, "google_token", lambda source, write: "synthetic-token")
+
+    def post(url: str, **kwargs: Any) -> httpx.Response:
+        assert url == "https://www.googleapis.com/upload/drive/v3/files"
+        assert kwargs["params"]["supportsAllDrives"] == "true"
+        assert kwargs["headers"]["Authorization"] == "Bearer synthetic-token"
+        assert b'"parents": ["folder-id"]' in kwargs["content"]
+        assert b"header\nrow" in kwargs["content"]
+        return httpx.Response(200, json={"id": "new-file"}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", post)
+    source = GoogleDriveSource(
+        kind="google_drive",
+        workspace_id="0123456789abcdef01234567",
+        name="Drive",
+        format="csv",
+        credentials_env="DRIVE_SYNTHETIC",
+        folder_id="folder-id",
+    )
+    assert provider_files.create_file(source, "", "daily.csv", b"header\nrow") == "new-file"

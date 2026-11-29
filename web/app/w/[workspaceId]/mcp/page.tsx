@@ -125,15 +125,18 @@ export function TokensCard({
   wid,
   writesEnabled,
   onCreated,
+  canManageSources = false,
 }: {
   wid: string;
   writesEnabled: boolean;
+  canManageSources?: boolean;
   onCreated: (token: string) => void;
 }) {
   const qc = useQueryClient();
   const { toast } = useToast();
   const [name, setName] = useState("Claude Code");
   const [allowWrites, setAllowWrites] = useState(false);
+  const [manageSources, setManageSources] = useState(false);
   const [fresh, setFresh] = useState<McpToken | null>(null);
 
   const tokens = useQuery({
@@ -150,7 +153,8 @@ export function TokensCard({
             "workspace:read",
             "collection:read",
             "records:read",
-            ...(allowWrites ? ["records:write"] : []),
+            ...(allowWrites && writesEnabled ? ["records:write"] : []),
+            ...(manageSources && writesEnabled && canManageSources ? ["sources:manage"] : []),
           ],
         },
       }),
@@ -204,6 +208,13 @@ export function TokensCard({
           />
           Allow changes
         </label>
+        {canManageSources && (
+          <label className="flex items-center gap-2 pb-2 text-sm">
+            <input type="checkbox" disabled={!writesEnabled} checked={manageSources}
+              onChange={(event) => setManageSources(event.target.checked)} />
+            Manage data sources
+          </label>
+        )}
         <Button type="submit" size="sm" disabled={create.isPending || !name.trim()}>
           Create token
         </Button>
@@ -357,7 +368,8 @@ export default function McpConnectionsPage() {
               <GuideCard key={g.id} guide={g} />
             ))}
           </div>
-          <TokensCard wid={wid} writesEnabled={info.data.writes_enabled} onCreated={setToken} />
+          <TokensCard wid={wid} writesEnabled={info.data.writes_enabled} onCreated={setToken}
+            canManageSources={caps.data?.scopes?.includes("sources:manage")} />
           <GrantsCard wid={wid} showOwner={caps.data?.features.can_manage_all_mcp_connections ?? false} />
         </div>
       )}

@@ -10,6 +10,7 @@ from data_collector.api.v1.audit import audit_bp
 from data_collector.api.v1.auth import auth_bp
 from data_collector.api.v1.collections import collections_bp
 from data_collector.api.v1.counts import counts_bp
+from data_collector.api.v1.data_sources import data_sources_bp
 from data_collector.api.v1.fulltext import fulltext_bp
 from data_collector.api.v1.jobs import jobs_bp
 from data_collector.api.v1.keys import keys_bp
@@ -31,6 +32,7 @@ def create_v1_blueprint() -> Blueprint:
     v1.register_blueprint(collections_bp)
     v1.register_blueprint(counts_bp)
     v1.register_blueprint(fulltext_bp)
+    v1.register_blueprint(data_sources_bp)
     v1.register_blueprint(search_diagnostics_bp)
     v1.register_blueprint(records_bp)
     v1.register_blueprint(jobs_bp)

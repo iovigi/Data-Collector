@@ -552,6 +552,100 @@ def build_mcp_server(
         return _run("dc_fulltext_search", _exec, collection_id=collection_id)
 
     # MCP Resources
+    @mcp.tool()
+    def dc_list_sources(workspace_id: str) -> dict[str, Any]:
+        """List configured workspace sources and their read/write capabilities."""
+        return _run(
+            "dc_list_sources",
+            lambda: {"items": container.data_sources.list_sources(get_mcp_actor(), workspace_id)},
+            workspace_id=workspace_id,
+        )
+
+    @mcp.tool()
+    def dc_save_source(
+        workspace_id: str,
+        source_id: str,
+        definition: dict[str, Any],
+        credentials: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Save encrypted source settings. Use collection management rights and MCP writes."""
+        return _run(
+            "dc_save_source",
+            lambda: {
+                "source": container.data_sources.save(
+                    get_mcp_actor(), workspace_id, source_id, definition, credentials or {}
+                )
+            },
+            workspace_id=workspace_id,
+        )
+
+    @mcp.tool()
+    def dc_reset_source(workspace_id: str, source_id: str) -> dict[str, Any]:
+        """Remove local settings for this source and restore any environment definition."""
+
+        def reset() -> dict[str, Any]:
+            container.data_sources.reset(get_mcp_actor(), workspace_id, source_id)
+            return {"source_id": source_id}
+
+        return _run("dc_reset_source", reset, workspace_id=workspace_id)
+
+    @mcp.tool()
+    def dc_source_rows(
+        workspace_id: str, source_id: str, limit: int = 25, cursor: str | None = None
+    ) -> dict[str, Any]:
+        """Read a page of records explicitly from the selected workspace source."""
+        return _run(
+            "dc_source_rows",
+            lambda: container.data_sources.rows(
+                get_mcp_actor(), workspace_id, source_id, limit=limit, cursor=cursor
+            ),
+            workspace_id=workspace_id,
+        )
+
+    @mcp.tool()
+    def dc_append_source_rows(
+        workspace_id: str, source_id: str, rows: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Append up to 100 records to an explicitly writable SQL or MongoDB destination."""
+        return _run(
+            "dc_append_source_rows",
+            lambda: container.data_sources.append_rows(
+                get_mcp_actor(), workspace_id, source_id, rows
+            ),
+            workspace_id=workspace_id,
+        )
+
+    @mcp.tool()
+    def dc_read_source_file(
+        workspace_id: str,
+        source_id: str,
+        max_bytes: int = 32000,
+    ) -> dict[str, Any]:
+        """Read the configured file as base64. Lower max_bytes for small MCP response budgets."""
+        return _run(
+            "dc_read_source_file",
+            lambda: container.data_sources.get_file(
+                get_mcp_actor(), workspace_id, source_id, max_bytes
+            ),
+            workspace_id=workspace_id,
+        )
+
+    @mcp.tool()
+    def dc_create_source_file(
+        workspace_id: str,
+        source_id: str,
+        content_base64: str,
+        name: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a file on an explicitly writable source. Supply name for Google Drive uploads."""
+        return _run(
+            "dc_create_source_file",
+            lambda: container.data_sources.put_file(
+                get_mcp_actor(), workspace_id, source_id, content_base64, name
+            ),
+            workspace_id=workspace_id,
+        )
+
     @mcp.resource("dc://workspaces/{wid}/projects/{pid}/collections")
     def resource_collections(wid: str, pid: str) -> str:
         actor = get_mcp_actor()

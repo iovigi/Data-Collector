@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 WorkspaceId = Annotated[str, Field(pattern=r"^[a-f0-9]{24}$")]
 SecretName = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
@@ -31,6 +31,7 @@ class LocalFileSource(FileSource):
 class AzureBlobSource(FileSource):
     kind: Literal["azure_blob"]
     connection_env: SecretName
+    writable: bool = False
     container: str = Field(min_length=1, max_length=63)
     blob: str = Field(min_length=1, max_length=1024)
 
@@ -38,7 +39,14 @@ class AzureBlobSource(FileSource):
 class GoogleDriveSource(FileSource):
     kind: Literal["google_drive"]
     credentials_env: SecretName
-    file_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,200}$")
+    folder_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,200}$")
+    file_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,200}$")
+
+    @model_validator(mode="after")
+    def require_target(self) -> GoogleDriveSource:
+        if not self.file_id and not self.folder_id:
+            raise ValueError("Select a Google Drive file or folder")
+        return self
 
 
 class SQLSource(SourceConfig):

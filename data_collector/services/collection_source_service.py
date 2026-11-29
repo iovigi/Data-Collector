@@ -25,6 +25,7 @@ from data_collector.infrastructure.source_adapters import (
     SourceAdapter,
     build_source_adapter,
 )
+from data_collector.infrastructure.source_registry import SourceRegistry
 from data_collector.services.audit_service import AuditService
 from data_collector.services.collection_service import CollectionService
 from data_collector.services.query_dsl import decode_cursor_payload, encode_cursor, query_signature
@@ -45,8 +46,10 @@ class CollectionSourceService:
         collections: CollectionService,
         audit: AuditService,
         adapters: Mapping[str, SourceAdapter] | None = None,
+        registry: SourceRegistry | None = None,
     ) -> None:
         self._settings = settings
+        self._registry = registry or SourceRegistry(settings)
         self._bindings = db.collection_source_bindings
         self._collections = collections
         self._audit = audit
@@ -54,7 +57,7 @@ class CollectionSourceService:
         self._read_slots = BoundedSemaphore(2)
 
     def _configured(self, workspace_id: str, source_id: str) -> ConfiguredSource | None:
-        definition = self._settings.collection_sources.get(source_id)
+        definition = self._registry.get(workspace_id, source_id)
         if definition is None or definition.workspace_id != workspace_id:
             return None
         return definition
@@ -85,7 +88,7 @@ class CollectionSourceService:
             dict(_STORED_MONGO),
             *[
                 self._descriptor(source_id, definition)
-                for source_id, definition in self._settings.collection_sources.items()
+                for source_id, definition in self._registry.entries(col["workspace_id"]).items()
                 if definition.workspace_id == col["workspace_id"]
             ],
         ]
@@ -157,7 +160,8 @@ class CollectionSourceService:
                 file_root=self._settings.collection_source_file_root,
                 max_file_bytes=self._settings.collection_source_max_file_bytes,
             )
-            page = adapter.read_page(position=position, limit=limit)
+            with self._registry.activate(workspace_id, source_id, definition):
+                page = adapter.read_page(position=position, limit=limit)
             rows = to_jsonable_python(
                 page.rows, bytes_mode="base64", inf_nan_mode="null", fallback=str
             )

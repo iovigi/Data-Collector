@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     redis_url: str = Field(default="redis://localhost:6379/0")
 
     # Optional read-only collection sources. Credentials are resolved from the named env vars.
+    source_config_db: str = ""
+    source_config_key: str = ""
+    source_connection_hosts: list[str] = Field(default_factory=list)
     collection_sources: dict[SourceId, ConfiguredSource] = Field(default_factory=dict)
     collection_source_file_root: str = Field(default="")
     collection_source_max_file_bytes: int = Field(default=5_242_880, ge=1024, le=52_428_800)
@@ -178,6 +181,13 @@ class Settings(BaseSettings):
         if isinstance(v, list):
             return [str(item).strip() for item in v if str(item).strip()]
         return []
+
+    @field_validator("source_config_key")
+    @classmethod
+    def _validate_source_config_key(cls, value: str) -> str:
+        if value and len(value.strip()) < 32:
+            raise ValueError("SOURCE_CONFIG_KEY must contain at least 32 characters")
+        return value
 
     @model_validator(mode="after")
     def _validate_security(self) -> Settings:

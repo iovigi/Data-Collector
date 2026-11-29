@@ -22,6 +22,7 @@ class Role(StrEnum):
 class Scope(StrEnum):
     WORKSPACE_READ = "workspace:read"
     WORKSPACE_MANAGE = "workspace:manage"
+    SOURCES_MANAGE = "sources:manage"
     COLLECTION_READ = "collection:read"
     COLLECTION_MANAGE = "collection:manage"
     COLLECTION_DELETE = "collection:delete"
@@ -44,6 +45,7 @@ ROLE_SCOPES: dict[Role, frozenset[Scope]] = {
             Scope.WORKSPACE_READ,
             Scope.COLLECTION_READ,
             Scope.COLLECTION_MANAGE,
+            Scope.SOURCES_MANAGE,
             Scope.COLLECTION_DELETE,
             Scope.RECORDS_READ,
             Scope.RECORDS_WRITE,

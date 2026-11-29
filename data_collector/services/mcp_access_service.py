@@ -52,6 +52,9 @@ def generate_mcp_token() -> tuple[str, str, str]:
     return plaintext, prefix, hash_token(plaintext)
 
 
+MCP_TOKEN_SCOPES = [*MCP_OAUTH_SCOPES, Scope.SOURCES_MANAGE.value]
+
+
 class McpAccessService:
     def __init__(
         self,
@@ -122,7 +125,7 @@ class McpAccessService:
             },
             "writes_enabled": self._settings.mcp_allow_writes,
             "default_scopes": list(DEFAULT_CLIENT_SCOPES),
-            "available_scopes": list(MCP_OAUTH_SCOPES),
+            "available_scopes": list(MCP_TOKEN_SCOPES),
             "tools": self.tool_names(),
             "token_prefix": "dcp_",
         }
@@ -145,7 +148,7 @@ class McpAccessService:
         if not 1 <= expires_in_days <= MCP_TOKEN_MAX_DAYS:
             raise ValidationError(f"expires_in_days must be 1-{MCP_TOKEN_MAX_DAYS}")
         requested = list(dict.fromkeys(scopes or DEFAULT_CLIENT_SCOPES))
-        unknown = [s for s in requested if s not in MCP_OAUTH_SCOPES]
+        unknown = [s for s in requested if s not in MCP_TOKEN_SCOPES]
         if unknown:
             raise ValidationError(f"Unsupported MCP scope(s): {', '.join(unknown)}")
         beyond_role = [s for s in requested if Scope(s) not in granted]

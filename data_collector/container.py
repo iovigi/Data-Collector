@@ -30,6 +30,7 @@ from data_collector.infrastructure.repositories.tenant_repo import (
 from data_collector.infrastructure.search_backend import SearchBackend
 from data_collector.infrastructure.search_backends import build_search_backend
 from data_collector.infrastructure.source_adapters import SourceAdapter
+from data_collector.infrastructure.source_registry import SourceRegistry
 from data_collector.infrastructure.storage import ArtifactStore, LocalVolumeArtifactStore
 from data_collector.services.admin_ext_service import AdminExtensionService
 from data_collector.services.analytics_service import AnalyticsService
@@ -39,6 +40,7 @@ from data_collector.services.collection_count_service import CollectionCountServ
 from data_collector.services.collection_deletion_service import CollectionDeletionService
 from data_collector.services.collection_service import CollectionService
 from data_collector.services.collection_source_service import CollectionSourceService
+from data_collector.services.data_source_service import DataSourceService
 from data_collector.services.export_service import ExportService
 from data_collector.services.fulltext_search_service import FulltextSearchService
 from data_collector.services.import_service import ImportService
@@ -74,6 +76,7 @@ class Container:
     auth_service: AuthService
     collection_service: CollectionService
     collection_sources: CollectionSourceService
+    data_sources: DataSourceService
     pipelines: PipelineService
     collection_deletion: CollectionDeletionService
     record_service: RecordService
@@ -109,7 +112,14 @@ def build_container(
     source_adapters: Mapping[str, SourceAdapter] | None = None,
 ) -> Container:
     """Build wired application container."""
-    cfg = settings or get_settings()
+    bootstrap = settings or get_settings()
+    registry = SourceRegistry(bootstrap)
+    mongo_override = registry.mongo_override() if mongo_client is None else None
+    cfg = (
+        bootstrap.model_copy(update={"mongodb_uri": mongo_override})
+        if mongo_override
+        else bootstrap
+    )
     mongo = MongoManager(cfg, client=mongo_client)
     if ensure_indexes:
         mongo.ensure_indexes()
@@ -274,6 +284,16 @@ def build_container(
             collections=collection_service,
             audit=audit_service,
             adapters=source_adapters,
+            registry=registry,
+        ),
+        data_sources=DataSourceService(
+            registry,
+            workspaces,
+            users,
+            mongo,
+            cfg.mongodb_uri,
+            audit_service,
+            source_adapters,
         ),
         pipelines=PipelineService(
             db=db,
@@ -284,6 +304,7 @@ def build_container(
             jobs=jobs,
             audit=audit_service,
             adapters=source_adapters,
+            registry=registry,
         ),
         collection_deletion=collection_deletion,
         record_service=record_service,

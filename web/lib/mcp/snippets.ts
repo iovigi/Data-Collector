@@ -183,4 +183,4 @@ export const SCOPE_LABELS: Record<string, string> = {
   "export:read": "Export data",
 };
 
-export const WRITE_SCOPES = ["records:write", "records:delete", "jobs:create"];
+export const WRITE_SCOPES = ["records:write", "records:delete", "jobs:create", "sources:manage"];
