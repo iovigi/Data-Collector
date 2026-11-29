@@ -8,10 +8,91 @@ from typing import Any
 
 import fakeredis
 import mongomock
+import pytest
 from data_collector.app import create_app
 from data_collector.config import Settings
 from data_collector.domain.data_sources import LocalFileSource
 from data_collector.infrastructure.source_registry import SourceRegistry, resolve_credential
+
+
+def test_startup_imports_managed_mongo_uri_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("MONGODB_URI", raising=False)
+    monkeypatch.delenv("MONGODB_DB", raising=False)
+    config = tmp_path / ".env"
+    config.write_text(
+        "MONGODB_URI=mongodb://user:import-secret@initial.example.test/\n"
+        "MONGODB_DB=existing_catalog\n"
+        "JWT_SECRET_KEY=disposable-persistent-mongo-test-key\n",
+        encoding="utf-8",
+    )
+    store = tmp_path / "sources.sqlite"
+    mongo = mongomock.MongoClient()
+    mongo.existing_catalog.records.insert_one({"_id": "existing"})
+    redis = fakeredis.FakeRedis()
+    monkeypatch.setattr(
+        "data_collector.infrastructure.mongo.MongoClient", lambda *args, **kwargs: mongo
+    )
+
+    def start() -> tuple[Settings, SourceRegistry]:
+        settings = Settings(app_env="test", source_config_db=str(store), _env_file=config)
+        app = create_app(settings, redis_client=redis)
+        container = app.extensions["container"]
+        assert container.mongo.db.records.find_one({"_id": "existing"}) is not None
+        return container.settings, SourceRegistry(settings)
+
+    active, registry = start()
+    imported = active.mongodb_uri
+    assert imported == "mongodb://user:import-secret@initial.example.test/"
+    assert registry.mongo_override() == imported
+    assert b"import-secret" not in store.read_bytes()
+
+    current_env_uri = "mongodb://changed.example.test/"
+    monkeypatch.setenv("MONGODB_URI", current_env_uri)
+    assert start()[0].mongodb_uri == imported
+
+    staged = "mongodb://staged.example.test/"
+    registry.set_mongo_override(staged)
+    assert start()[0].mongodb_uri == staged
+
+    registry.set_mongo_override(None)
+    active, registry = start()
+    assert active.mongodb_uri == current_env_uri
+    assert registry.mongo_override() is None
+
+
+def test_startup_import_preserves_a_concurrent_mongo_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = Settings(
+        app_env="test",
+        jwt_secret_key="disposable-persistent-mongo-test-key",
+        source_config_db=str(tmp_path / "sources.sqlite"),
+    )
+    starting = SourceRegistry(settings)
+    administrator = SourceRegistry(settings)
+    staged = "mongodb://staged.example.test/"
+    store = starting._store
+
+    def save_during_startup(*args: Any, **kwargs: Any) -> None:
+        administrator.set_mongo_override(staged)
+        store(*args, **kwargs)
+
+    monkeypatch.setattr(starting, "_store", save_during_startup)
+    assert starting.initialize_mongo() == staged
+
+
+def test_startup_with_an_ephemeral_key_leaves_the_uri_in_environment(tmp_path: Path) -> None:
+    settings = Settings(
+        app_env="test",
+        jwt_secret_key="",
+        source_config_key="",
+        source_config_db=str(tmp_path / "sources.sqlite"),
+    )
+    registry = SourceRegistry(settings)
+    assert registry.initialize_mongo() is None
+    assert not registry.path.exists()
 
 
 def test_configured_source_file_with_restart_and_legacy_fallback(tmp_path: Path) -> None:

@@ -114,7 +114,7 @@ def build_container(
     """Build wired application container."""
     bootstrap = settings or get_settings()
     registry = SourceRegistry(bootstrap)
-    mongo_override = registry.mongo_override() if mongo_client is None else None
+    mongo_override = registry.initialize_mongo() if mongo_client is None else None
     cfg = (
         bootstrap.model_copy(update={"mongodb_uri": mongo_override})
         if mongo_override

@@ -28,6 +28,7 @@ from data_collector.config import Settings, get_settings
 from data_collector.infrastructure.job_queue import QUEUE_NAME
 from data_collector.infrastructure.logging import configure_logging
 from data_collector.infrastructure.redis import RedisManager
+from data_collector.infrastructure.source_registry import SourceRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +137,8 @@ def main() -> None:
     if not redis_mgr.ping():
         logger.error("Redis is unreachable; worker cannot start")
         sys.exit(2)
+
+    SourceRegistry(cfg).initialize_mongo()
 
     if not server_supports_streams(redis_mgr.client):
         disable_rq_stream_results()

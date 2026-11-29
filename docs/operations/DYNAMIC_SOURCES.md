@@ -21,9 +21,9 @@ For existing saved settings, a blank credential field preserves its value. In RE
 
 ## Managed MongoDB
 
-A deployment administrator can open **Change managed connection**. The existing `MONGODB_URI` and `MONGODB_DB` in the environment are the defaults. The interface stages a connection URI in SQLite after verifying the MongoDB server process identity and access to the same existing database. This operation is for changing access to the current database through another address or credentials. Database migration is a separate data transfer.
+A deployment administrator can open **Change managed connection**. On first startup with no saved connection choice, the app copies `MONGODB_URI` from the environment or `.env` into encrypted SQLite settings. Later startups use the saved URI. The database name still comes from `MONGODB_DB`. The interface stages a connection URI in SQLite after verifying the MongoDB server process identity and access to the same existing database. This operation is for changing access to the current database through another address or credentials. Database migration is a separate data transfer.
 
-Restart all API, MCP and worker processes together after staging. Choose **Use environment** to restore the original URI on the next restart. Workspace MCP tokens are scoped to their workspace. Deployment MongoDB settings require a deployment administrator session through the interface or REST.
+Restart all API, MCP and worker processes together after staging. Choose **Use environment** to use the current environment URI on subsequent restarts. The choice is saved and disables automatic import. In development without a configured `SOURCE_CONFIG_KEY` or `JWT_SECRET_KEY`, startup keeps using the environment URI because the generated key changes on restart. Workspace MCP tokens are scoped to their workspace. Deployment MongoDB settings require a deployment administrator session through the interface or REST.
 
 ## REST and MCP
 

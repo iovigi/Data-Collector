@@ -6,7 +6,7 @@ import os
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, PrivateAttr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from data_collector.domain.data_sources import ConfiguredSource, SourceId
@@ -26,6 +26,8 @@ _WEAK_SECRETS = frozenset(
 
 class Settings(BaseSettings):
     """Typed application settings loaded from environment variables."""
+
+    _ephemeral_jwt_key: bool = PrivateAttr(default=False)
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -230,6 +232,7 @@ class Settings(BaseSettings):
                 # Ephemeral per-process random fallback only for dev/test when unset;
                 # never a static hardcoded string.
                 object.__setattr__(self, "jwt_secret_key", os.urandom(32).hex())
+                self._ephemeral_jwt_key = True
             elif secret in _WEAK_SECRETS:
                 raise ValueError("JWT_SECRET_KEY cannot be set to a known weak/default value")
 
@@ -257,6 +260,10 @@ class Settings(BaseSettings):
             object.__setattr__(self, "web_session_secret", os.urandom(32).hex())
 
         return self
+
+    @property
+    def has_persistent_source_config_key(self) -> bool:
+        return bool(self.source_config_key) or not self._ephemeral_jwt_key
 
 
 @lru_cache(maxsize=1)

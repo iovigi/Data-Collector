@@ -118,18 +118,25 @@ class SourceRegistry:
             ) from exc
 
     def _store(
-        self, workspace: str, source_id: str, definition: str, secret: dict[str, str]
+        self,
+        workspace: str,
+        source_id: str,
+        definition: str,
+        secret: dict[str, str],
+        *,
+        replace_existing: bool = True,
     ) -> None:
         with self._open(write=True) as connection:
             assert connection is not None
             connection.execute(
                 "INSERT INTO source_config VALUES (?, ?, ?, ?) ON CONFLICT(workspace,id) "
-                "DO UPDATE SET definition=excluded.definition, secret=excluded.secret",
+                "DO UPDATE SET definition=excluded.definition, secret=excluded.secret WHERE ?",
                 (
                     workspace,
                     source_id,
                     definition,
                     self._cipher.encrypt(json.dumps(secret).encode()),
+                    replace_existing,
                 ),
             )
 
@@ -286,12 +293,30 @@ class SourceRegistry:
                 "Use a supported connection string and provider endpoint"
             ) from exc
 
+    def _mongo_settings(self) -> dict[str, str] | None:
+        for source_id, _, secret in self._rows("@deployment"):
+            if source_id == "mongo":
+                return self._decrypt(secret)
+        return None
+
     def mongo_override(self) -> str | None:
-        entries = self._rows("@deployment")
-        return self._decrypt(entries[0][2]).get("uri") if entries else None
+        return (self._mongo_settings() or {}).get("uri")
+
+    def initialize_mongo(self) -> str | None:
+        saved = self._mongo_settings()
+        if saved is not None:
+            return saved.get("uri")
+        if not self.settings.mongodb_uri or not self.settings.has_persistent_source_config_key:
+            return None
+        self._store(
+            "@deployment",
+            "mongo",
+            "{}",
+            {"uri": self.settings.mongodb_uri},
+            replace_existing=False,
+        )
+        return self.mongo_override()
 
     def set_mongo_override(self, uri: str | None) -> None:
-        if uri is None:
-            self.delete("@deployment", "mongo")
-        else:
-            self._store("@deployment", "mongo", "{}", {"uri": uri})
+        # Keep an explicit environment selection so startup does not import the URI again.
+        self._store("@deployment", "mongo", "{}", {"uri": uri} if uri is not None else {})
