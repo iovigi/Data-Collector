@@ -6,6 +6,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from data_collector.domain.data_sources import SourceId
+
 
 class LoginRequest(BaseModel):
     email: str = Field(min_length=3, max_length=254)
@@ -61,6 +63,18 @@ class BatchCreateRecordsRequest(BaseModel):
 class UpdateRecordRequest(BaseModel):
     patch: dict[str, Any]
     expected_version: int = Field(ge=1)
+
+
+class SelectCollectionSourceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_id: SourceId | None
+
+
+class CollectionSourcePageRequest(BaseModel):
+    source_id: SourceId
+    limit: int = Field(default=25, ge=1, le=50)
+    cursor: str | None = Field(default=None, max_length=4096)
 
 
 class DeleteCollectionRequest(BaseModel):

@@ -26,6 +26,7 @@ _PATTERNS = [
     rf"projects/{_ID}",
     rf"projects/{_ID}/(archive|restore|collections)",
     rf"collections/{_ID}",
+    rf"collections/{_ID}/(?:sources|source(?:/rows)?)",
     r"collections/counts",
     rf"collections/{_ID}/(prepare-delete|record-count|record-count/refresh|records|records/batch"
     r"|records/search|records/fulltext|records/trash|search/status|search/plan|imports|exports"

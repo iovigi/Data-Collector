@@ -26,6 +26,7 @@ import type {
 } from "@/lib/api/types";
 import { AppShell } from "@/components/layout/AppShell";
 import { DeleteCollectionDialog } from "@/components/collections/DeleteCollectionDialog";
+import { CollectionSourceExplorer } from "@/components/data/CollectionSourceExplorer";
 import { CountBadge } from "@/components/data/CountBadge";
 import { FieldVisibilityPicker, discoverRecordPaths } from "@/components/data/FieldVisibilityPicker";
 import { FullTextSearchBar } from "@/components/data/FullTextSearchBar";
@@ -234,10 +235,19 @@ export default function DataExplorerPage() {
     workspaceId: string;
     collectionId: string;
   }>();
-  return <DataExplorer key={`${wid}:${cid}`} wid={wid} cid={cid} />;
+  return (
+    <CollectionSourceExplorer
+      key={`${wid}:${cid}`}
+      workspaceId={wid}
+      collectionId={cid}
+      renderStoredRecords={(sourceControl) => <DataExplorer wid={wid} cid={cid} sourceControl={sourceControl} />}
+    />
+  );
 }
 
-function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
+function DataExplorer({
+  wid, cid, sourceControl,
+}: { wid: string; cid: string; sourceControl: React.ReactNode }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { trackExport } = useExportDownloads();
@@ -774,6 +784,8 @@ function DataExplorer({ wid, cid }: { wid: string; cid: string }) {
           </>
         }
       />
+
+      {sourceControl}
 
       {capsQuery.isError && (
         <div className="mb-4 flex flex-wrap items-center gap-2 text-sm" role="status">

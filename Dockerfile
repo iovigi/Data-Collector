@@ -19,7 +19,7 @@ COPY data_collector ./data_collector
 
 RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
-    && /opt/venv/bin/pip install --no-cache-dir .
+    && /opt/venv/bin/pip install --no-cache-dir ".[sources]"
 
 FROM python:3.13-slim AS runtime
 

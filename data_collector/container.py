@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -28,6 +29,7 @@ from data_collector.infrastructure.repositories.tenant_repo import (
 )
 from data_collector.infrastructure.search_backend import SearchBackend
 from data_collector.infrastructure.search_backends import build_search_backend
+from data_collector.infrastructure.source_adapters import SourceAdapter
 from data_collector.infrastructure.storage import ArtifactStore, LocalVolumeArtifactStore
 from data_collector.services.admin_ext_service import AdminExtensionService
 from data_collector.services.analytics_service import AnalyticsService
@@ -36,6 +38,7 @@ from data_collector.services.auth_service import AuthService
 from data_collector.services.collection_count_service import CollectionCountService
 from data_collector.services.collection_deletion_service import CollectionDeletionService
 from data_collector.services.collection_service import CollectionService
+from data_collector.services.collection_source_service import CollectionSourceService
 from data_collector.services.export_service import ExportService
 from data_collector.services.fulltext_search_service import FulltextSearchService
 from data_collector.services.import_service import ImportService
@@ -69,6 +72,7 @@ class Container:
     audit_service: AuditService
     auth_service: AuthService
     collection_service: CollectionService
+    collection_sources: CollectionSourceService
     collection_deletion: CollectionDeletionService
     record_service: RecordService
     import_service: ImportService
@@ -100,6 +104,7 @@ def build_container(
     mongo_client: MongoClient[Any] | None = None,
     redis_client: Any | None = None,
     ensure_indexes: bool = False,
+    source_adapters: Mapping[str, SourceAdapter] | None = None,
 ) -> Container:
     """Build wired application container."""
     cfg = settings or get_settings()
@@ -261,6 +266,13 @@ def build_container(
         audit_service=audit_service,
         auth_service=auth_service,
         collection_service=collection_service,
+        collection_sources=CollectionSourceService(
+            settings=cfg,
+            db=db,
+            collections=collection_service,
+            audit=audit_service,
+            adapters=source_adapters,
+        ),
         collection_deletion=collection_deletion,
         record_service=record_service,
         import_service=import_service,

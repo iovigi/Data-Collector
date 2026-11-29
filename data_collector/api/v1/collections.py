@@ -7,8 +7,10 @@ from flask.typing import ResponseReturnValue
 
 from data_collector.api.middleware import get_container, get_current_actor, require_auth
 from data_collector.api.schemas import (
+    CollectionSourcePageRequest,
     CreateCollectionRequest,
     DeleteCollectionRequest,
+    SelectCollectionSourceRequest,
     UpdateCollectionRequest,
 )
 from data_collector.domain.exceptions import BadRequestError
@@ -96,3 +98,41 @@ def delete_collection(cid: str) -> ResponseReturnValue:
         actor, cid, confirmation_token=dto.confirmation_token, confirm_slug=dto.confirm_slug
     )
     return jsonify(res), 200
+
+
+@collections_bp.get("/collections/<cid>/source")
+@require_auth(is_mutation=False)
+def get_collection_source(cid: str) -> ResponseReturnValue:
+    source = get_container().collection_sources.get_selection(get_current_actor(), cid)
+    return jsonify(source), 200
+
+
+@collections_bp.get("/collections/<cid>/sources")
+@require_auth(is_mutation=False)
+def list_collection_sources(cid: str) -> ResponseReturnValue:
+    sources = get_container().collection_sources.list_sources(get_current_actor(), cid)
+    return jsonify({"items": sources}), 200
+
+
+@collections_bp.put("/collections/<cid>/source")
+@require_auth(is_mutation=True)
+def select_collection_source(cid: str) -> ResponseReturnValue:
+    dto = SelectCollectionSourceRequest.model_validate(_json_body())
+    source = get_container().collection_sources.select_source(
+        get_current_actor(), cid, dto.source_id
+    )
+    return jsonify(source), 200
+
+
+@collections_bp.get("/collections/<cid>/source/rows")
+@require_auth(is_mutation=False)
+def read_collection_source_rows(cid: str) -> ResponseReturnValue:
+    dto = CollectionSourcePageRequest.model_validate(request.args.to_dict())
+    page = get_container().collection_sources.read_page(
+        get_current_actor(),
+        cid,
+        expected_source_id=dto.source_id,
+        limit=dto.limit,
+        cursor=dto.cursor,
+    )
+    return jsonify(page), 200

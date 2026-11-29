@@ -60,6 +60,19 @@ export interface Collection {
   updated_at?: string;
 }
 
+export interface DataSource {
+  id: string | null;
+  name: string;
+  kind: "builtin_mongodb" | "local_file" | "azure_blob" | "google_drive" |
+    "postgresql" | "mongodb" | "custom" | "unavailable";
+}
+
+export interface DataSourceRows {
+  source: DataSource;
+  items: Array<Record<string, unknown>>;
+  next_cursor: string | null;
+}
+
 export interface RecordItem {
   id: string;
   workspace_id: string;

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+from collections.abc import Mapping
 from typing import Any
 
 from flask import Flask, Response, jsonify, request
@@ -18,6 +19,7 @@ from data_collector.container import Container, build_container
 from data_collector.domain.exceptions import AuthenticationError
 from data_collector.infrastructure.logging import configure_logging
 from data_collector.infrastructure.metrics import render_metrics
+from data_collector.infrastructure.source_adapters import SourceAdapter
 
 
 def create_app(
@@ -26,6 +28,7 @@ def create_app(
     mongo_client: MongoClient[Any] | None = None,
     redis_client: Any | None = None,
     ensure_indexes: bool = False,
+    source_adapters: Mapping[str, SourceAdapter] | None = None,
 ) -> Flask:
     """Create and configure the Flask REST API application."""
     cfg = settings or get_settings()
@@ -45,6 +48,7 @@ def create_app(
         mongo_client=mongo_client,
         redis_client=redis_client,
         ensure_indexes=ensure_indexes,
+        source_adapters=source_adapters,
     )
     app.extensions["container"] = container
 

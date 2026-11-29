@@ -24,6 +24,7 @@ from data_collector.api.schemas import (
     LoginRequest,
     RefreshRequest,
     SearchRecordsRequest,
+    SelectCollectionSourceRequest,
     UpdateCollectionRequest,
     UpdateRecordRequest,
 )
@@ -42,6 +43,7 @@ _MODELS: list[type[BaseModel]] = [
     UpdateRecordRequest,
     DeleteRecordRequest,
     SearchRecordsRequest,
+    SelectCollectionSourceRequest,
     CreateApiKeyRequest,
     AggregateRequest,
     DistinctValuesRequest,
@@ -57,6 +59,7 @@ _ENDPOINT_BODY_MAP: dict[str, str] = {
     "api_v1.projects_v1.create_project": "CreateProjectRequest",
     "api_v1.collections_v1.create_collection": "CreateCollectionRequest",
     "api_v1.collections_v1.update_collection": "UpdateCollectionRequest",
+    "api_v1.collections_v1.select_collection_source": "SelectCollectionSourceRequest",
     "api_v1.collections_v1.delete_collection": "DeleteCollectionRequest",
     "api_v1.records_v1.create_record": "CreateRecordRequest",
     "api_v1.records_v1.batch_create_records": "BatchCreateRecordsRequest",

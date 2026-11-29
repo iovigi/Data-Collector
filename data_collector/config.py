@@ -9,6 +9,8 @@ from typing import Literal
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from data_collector.domain.data_sources import ConfiguredSource, SourceId
+
 _WEAK_SECRETS = frozenset(
     {
         "",
@@ -43,6 +45,11 @@ class Settings(BaseSettings):
     mongodb_max_pool_size: int = Field(default=50, ge=1, le=500)
     mongodb_server_selection_timeout_ms: int = Field(default=5000, ge=500)
     redis_url: str = Field(default="redis://localhost:6379/0")
+
+    # Optional read-only collection sources. Credentials are resolved from the named env vars.
+    collection_sources: dict[SourceId, ConfiguredSource] = Field(default_factory=dict)
+    collection_source_file_root: str = Field(default="")
+    collection_source_max_file_bytes: int = Field(default=5_242_880, ge=1024, le=52_428_800)
 
     # Security & Auth
     jwt_secret_key: str = Field(default="")
