@@ -159,9 +159,12 @@ def main() -> None:
             }
         },
     )
+    from rq.exceptions import StopRequested
+
     try:
         run_polling(redis_mgr.client, stop)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, StopRequested):
+        # RQ's signal handler raises StopRequested when the service stops while idle.
         logger.info("Worker stop requested")
     finally:
         stop.set()
