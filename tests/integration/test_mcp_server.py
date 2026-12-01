@@ -295,3 +295,65 @@ async def test_mcp_source_settings_require_explicit_scope(mcp_ctx, tmp_path):
     assert made["ok"] and made["bytes"] == 10
     rows = _parse_tool_result(await mcp.call_tool("dc_source_rows", args))
     assert rows["items"] == [{"name": "Test"}]
+
+
+async def test_mcp_index_changes_require_source_permission_and_allow_preview(mcp_ctx, monkeypatch):
+    from data_collector.domain.data_sources import MongoDBSource
+    from data_collector.domain.identities import Scope
+
+    container, owner, _, wid, _, _ = mcp_ctx
+    remote = mongomock.MongoClient()
+    remote.external_catalog.events.insert_one({"code": "existing"})
+    monkeypatch.setattr(
+        "data_collector.infrastructure.source_indexes.MongoClient", lambda *args, **kwargs: remote
+    )
+    monkeypatch.setenv("TEST_MCP_INDEX_URI", "mongodb://remote.test/")
+    container.settings.collection_sources["events"] = MongoDBSource(
+        kind="mongodb",
+        workspace_id=wid,
+        name="Events",
+        uri_env="TEST_MCP_INDEX_URI",
+        write_uri_env="TEST_MCP_INDEX_URI",
+        database="external_catalog",
+        collection="events",
+        allow_schema_changes=True,
+    )
+    server = build_mcp_server(container)
+    args = {"workspace_id": wid, "source_id": "events"}
+    change = {
+        "operation": "create",
+        "definition": {"name": "idx_code", "method": "btree", "keys": [{"field": "code"}]},
+    }
+
+    def authorize(writes: bool):
+        set_mcp_actor(
+            Actor(
+                principal_id=owner,
+                principal_type=PrincipalType.OAUTH_CLIENT,
+                workspace_id=wid,
+                scopes=frozenset({Scope.RECORDS_READ, Scope.SOURCES_MANAGE}),
+                is_mcp=True,
+                mcp_allow_writes=writes,
+            )
+        )
+
+    authorize(False)
+    listed = _parse_tool_result(await server.call_tool("dc_list_source_indexes", args))
+    assert listed["ok"] and listed["items"][0]["name"] == "_id_"
+    denied = _parse_tool_result(
+        await server.call_tool("dc_change_source_index", {**args, "request": change})
+    )
+    assert denied["error"]["code"] == "FORBIDDEN"
+
+    authorize(True)
+    preview = _parse_tool_result(
+        await server.call_tool("dc_change_source_index", {**args, "request": change})
+    )
+    assert preview["ok"] and preview["applied"] is False
+    applied = _parse_tool_result(
+        await server.call_tool(
+            "dc_change_source_index", {**args, "request": {**change, "apply": True}}
+        )
+    )
+    assert applied["ok"] and applied["applied"] is True
+    assert "idx_code" in remote.external_catalog.events.index_information()

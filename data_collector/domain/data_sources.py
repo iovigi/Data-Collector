@@ -82,6 +82,7 @@ class MongoDBSource(SourceConfig):
     write_uri_env: SecretName | None = None
     database: str = Field(min_length=1, max_length=63)
     collection: str = Field(min_length=1, max_length=255)
+    allow_schema_changes: bool = False
     id_type: Literal["object_id", "integer", "text"] = "object_id"
 
 

@@ -44,3 +44,33 @@ MCP source configuration uses a workspace MCP access token with an explicit `sou
 Deployment MongoDB status and staging use `GET|PUT /api/v1/deployment/mongodb`. Send `{"uri":"mongodb://…"}` to stage the override or `{"uri":null}` to restore the environment URI.
 
 See [Data pipelines](DATA_PIPELINES.md) for batch transfers and SQL schema operations.
+
+## Database indexes
+
+Open **Data sources**, select **Indexes** on the configured table or collection, and choose **Create index**, **Replace**, or **Remove**. For changes, enable **Allow schema changes** on the source, configure write credentials with DDL permissions, and use an owner or admin account with `sources:manage`. Index inspection uses the read connection and `records:read`. The catalog marks system and constraint-backed indexes that the app protects. Changes apply to the selected source's physical table or collection. Managed MongoDB uses shared deployment indexes and is outside workspace index management.
+
+| Database | Supported methods |
+| --- | --- |
+| PostgreSQL | B-tree, hash, GIN, GiST, BRIN |
+| MySQL | B-tree, full-text, spatial |
+| SQL Server | Nonclustered rowstore, nonclustered columnstore |
+| External MongoDB | Ordered, hashed, text, 2dsphere |
+
+Ordered indexes support compound keys, ascending or descending order, and uniqueness where the database supports it. The database checks column types, engine restrictions, and other dependencies. PostgreSQL and SQL Server replace indexes in one transaction. MySQL replacement uses one `ALTER TABLE` on InnoDB. MongoDB requires a different name for the replacement and builds it before removing the original. If the server does not allow the old and new definitions to coexist, replacement stops at the build step.
+
+Use `GET /api/v1/workspaces/{wid}/sources/{sid}/indexes` to inspect indexes and available methods. Use `POST` on the same route for changes. For MCP, use `dc_list_source_indexes` and `dc_change_source_index`. Pass the same change payload as the `request` argument to the MCP tool. MCP changes require `sources:manage` on a workspace access token and `MCP_ALLOW_WRITES=true`.
+
+```json
+{
+  "operation": "create",
+  "definition": {
+    "name": "idx_events_created_at",
+    "method": "btree",
+    "keys": [{"field": "created_at", "order": "desc"}],
+    "unique": false
+  },
+  "apply": false
+}
+```
+
+Set `apply` to `true` to execute. For `replace`, also send `existing_name`. For `drop`, send `existing_name` and omit `definition`.

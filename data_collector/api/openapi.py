@@ -41,6 +41,7 @@ from data_collector.domain.pipelines import (
     PipelineRunRequest,
     SchemaOperation,
 )
+from data_collector.domain.source_indexes import IndexChange, IndexDefinition, IndexKey
 
 _MODELS: list[type[BaseModel]] = [
     LoginRequest,
@@ -70,12 +71,16 @@ _MODELS: list[type[BaseModel]] = [
     SchemaOperation,
     ColumnDefinition,
     ForeignKey,
+    IndexChange,
+    IndexDefinition,
+    IndexKey,
 ]
 
 _ENDPOINT_BODY_MAP: dict[str, str] = {
     "api_v1.data_sources_v1.save_source_settings": "SourceSettingsRequest",
     "api_v1.data_sources_v1.append_source_rows": "SourceAppendRequest",
     "api_v1.data_sources_v1.put_source_file": "SourceFileRequest",
+    "api_v1.data_sources_v1.change_source_index": "IndexChange",
     "api_v1.data_sources_v1.change_deployment_mongo": "MongoSettingsRequest",
     "api_v1.pipelines_v1.create_pipeline": "PipelineDefinition",
     "api_v1.pipelines_v1.submit_pipeline": "PipelineRunRequest",

@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from data_collector.api.middleware import get_container, get_current_actor, require_auth
 from data_collector.domain.exceptions import BadRequestError
+from data_collector.domain.source_indexes import IndexChange
 
 data_sources_bp = Blueprint("data_sources_v1", __name__)
 _SOURCE = "/workspaces/<wid>/sources/<sid>"
@@ -104,6 +105,19 @@ def put_source_file(wid: str, sid: str) -> ResponseReturnValue:
             get_current_actor(), wid, sid, dto.content_base64, dto.name
         )
     ), 201
+
+
+@data_sources_bp.get(_SOURCE + "/indexes")
+@require_auth(is_mutation=False)
+def list_source_indexes(wid: str, sid: str) -> ResponseReturnValue:
+    return jsonify(get_container().data_sources.indexes(get_current_actor(), wid, sid))
+
+
+@data_sources_bp.post(_SOURCE + "/indexes")
+@require_auth(is_mutation=True)
+def change_source_index(wid: str, sid: str) -> ResponseReturnValue:
+    dto = IndexChange.model_validate(_body())
+    return jsonify(get_container().data_sources.index_change(get_current_actor(), wid, sid, dto))
 
 
 @data_sources_bp.get("/deployment/mongodb")

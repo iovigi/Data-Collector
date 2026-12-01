@@ -24,6 +24,7 @@ from data_collector.domain.exceptions import (
 )
 from data_collector.domain.identities import Actor, PrincipalType, Scope
 from data_collector.domain.policies import require_workspace_membership
+from data_collector.domain.source_indexes import INDEX_METHODS, IndexChange
 from data_collector.infrastructure.mongo import MongoManager
 from data_collector.infrastructure.provider_files import (
     MAX_FILE_BYTES,
@@ -41,6 +42,7 @@ from data_collector.infrastructure.source_adapters import (
     SourceAdapter,
     build_source_adapter,
 )
+from data_collector.infrastructure.source_indexes import change_index, list_indexes
 from data_collector.infrastructure.source_registry import SourceRegistry
 from data_collector.infrastructure.sql_sources import insert_rows
 from data_collector.services.audit_service import AuditService
@@ -90,6 +92,11 @@ class DataSourceService:
             "id": sid,
             **properties,
             "row_writes": self._row_writes(source),
+            "index_inspection": isinstance(source, SQLSource)
+            or (
+                isinstance(source, MongoDBSource)
+                and source.database != self.registry.settings.mongodb_db
+            ),
             "file_read": can_read_file(source),
             "file_create": can_create_file(source),
         }
@@ -147,6 +154,49 @@ class DataSourceService:
                 and source.database != self.registry.settings.mongodb_db
             )
         )
+
+    def _index_methods(self, source: ConfiguredSource) -> tuple[str, ...]:
+        if (
+            isinstance(source, SQLSource | MongoDBSource)
+            and source.allow_schema_changes
+            and self._row_writes(source)
+        ):
+            return INDEX_METHODS[source.kind]
+        return ()
+
+    def indexes(self, actor: Actor, workspace: str, sid: str) -> dict[str, Any]:
+        source = self._source(actor, workspace, sid, Scope.RECORDS_READ)
+        if not isinstance(source, SQLSource | MongoDBSource):
+            raise ValidationError("Indexes are available on database sources")
+        if (
+            isinstance(source, MongoDBSource)
+            and source.database == self.registry.settings.mongodb_db
+        ):
+            raise AuthorizationError("Indexes on the managed MongoDB database are deployment-wide")
+        with self.registry.activate(workspace, sid, source):
+            return {"items": list_indexes(source), "methods": self._index_methods(source)}
+
+    def index_change(
+        self, actor: Actor, workspace: str, sid: str, request: IndexChange
+    ) -> dict[str, Any]:
+        source = self._source(actor, workspace, sid, Scope.SOURCES_MANAGE)
+        if not isinstance(source, SQLSource | MongoDBSource) or not self._index_methods(source):
+            raise AuthorizationError("Index changes are disabled on this source")
+        with self.registry.activate(workspace, sid, source):
+            steps = change_index(source, request)
+        if request.apply:
+            self._audit.record(
+                tenant=workspace,
+                actor_id=actor.principal_id,
+                action=f"source.index_{request.operation}",
+                target=f"source:{sid}",
+                decision="allow",
+                metadata={
+                    "existing_name": request.existing_name,
+                    "new_name": request.definition.name if request.definition else None,
+                },
+            )
+        return {"steps": steps, "applied": request.apply}
 
     def rows(
         self, actor: Actor, workspace: str, sid: str, *, limit: int, cursor: str | None

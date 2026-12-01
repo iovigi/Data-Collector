@@ -13,6 +13,7 @@ from data_collector.container import Container
 from data_collector.domain.exceptions import AuthorizationError, ValidationError
 from data_collector.domain.identities import Scope
 from data_collector.domain.policies import require_workspace_membership
+from data_collector.domain.source_indexes import IndexChange
 from data_collector.infrastructure.crypto import sign_intent_token, verify_intent_token
 from data_collector.infrastructure.metrics import MCP_TOOL_CALLS
 from data_collector.mcp.auth import get_mcp_actor
@@ -642,6 +643,28 @@ def build_mcp_server(
             "dc_create_source_file",
             lambda: container.data_sources.put_file(
                 get_mcp_actor(), workspace_id, source_id, content_base64, name
+            ),
+            workspace_id=workspace_id,
+        )
+
+    @mcp.tool()
+    def dc_list_source_indexes(workspace_id: str, source_id: str) -> dict[str, Any]:
+        """List indexes on a configured database source, including protected indexes."""
+        return _run(
+            "dc_list_source_indexes",
+            lambda: container.data_sources.indexes(get_mcp_actor(), workspace_id, source_id),
+            workspace_id=workspace_id,
+        )
+
+    @mcp.tool()
+    def dc_change_source_index(
+        workspace_id: str, source_id: str, request: IndexChange
+    ) -> dict[str, Any]:
+        """Preview or apply create, replace or drop. Requires sources:manage and MCP writes."""
+        return _run(
+            "dc_change_source_index",
+            lambda: container.data_sources.index_change(
+                get_mcp_actor(), workspace_id, source_id, request
             ),
             workspace_id=workspace_id,
         )

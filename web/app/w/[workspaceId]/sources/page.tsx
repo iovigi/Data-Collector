@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppShell } from "@/components/layout/AppShell";
+import { SourceIndexes } from "@/components/SourceIndexes";
 import { Badge, Button, Card, EmptyState, ErrorState, Input, Modal, PageHeader, Select } from "@/components/ui/primitives";
 import { apiFetch } from "@/lib/api/client";
 import type { WorkspaceCapabilities } from "@/lib/api/types";
@@ -48,6 +49,7 @@ function WorkspaceSources({ workspace }: { workspace: string }) {
   const key = ["workspace-sources", workspace];
   const base = `/workspaces/${workspace}/sources`;
   const [editing, setEditing] = useState<Source | "new" | null>(null);
+  const [indexSource, setIndexSource] = useState<Source | null>(null);
   const [opened, setOpened] = useState<Source | null>(null);
   const [resetting, setResetting] = useState<Source | null>(null);
   const query = useQuery({ queryKey: key, queryFn: () => apiFetch<{ items: Source[] }>(base) });
@@ -93,6 +95,9 @@ function WorkspaceSources({ workspace }: { workspace: string }) {
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
               <Button size="sm" variant="secondary" onClick={() => setOpened(source)}>Open</Button>
+              {source.index_inspection === true && (
+                <Button size="sm" variant="secondary" onClick={() => setIndexSource(source)}>Indexes</Button>
+              )}
               {manager && source.kind !== "custom" && (
                 <Button size="sm" variant="secondary" onClick={() => setEditing(source)}>Settings</Button>
               )}
@@ -105,6 +110,8 @@ function WorkspaceSources({ workspace }: { workspace: string }) {
         <SourceEditor base={base} workspace={workspace} original={editing === "new" ? undefined : editing}
           onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refreshed(); }} />
       )}
+      {indexSource && <SourceIndexes path={`${base}/${indexSource.id}/indexes`} name={indexSource.name}
+        kind={indexSource.kind} manager={Boolean(manager)} onClose={() => setIndexSource(null)} />}
       {opened && <SourceOperations base={base} source={opened} writable={Boolean(writer)} onClose={() => setOpened(null)} />}
       {resetting && (
         <Modal open onClose={() => setResetting(null)} title="Reset source settings">
@@ -137,8 +144,8 @@ function SourceEditor({ base, workspace, original, onClose, onSaved }: {
       }
       if (sql.includes(kind)) {
         definition.key_type = values.key_type ?? "integer";
-        definition.allow_schema_changes = Boolean(values.allow_schema_changes);
       }
+      if (sql.includes(kind) || kind === "mongodb") definition.allow_schema_changes = Boolean(values.allow_schema_changes);
       if (kind === "mongodb") definition.id_type = values.id_type ?? "object_id";
       if (file.includes(kind)) definition.format = values.format ?? "csv";
       if (kind === "local_file" || kind === "azure_blob") definition.writable = Boolean(values.writable);
@@ -177,9 +184,11 @@ function SourceEditor({ base, workspace, original, onClose, onSaved }: {
                 {["integer", "text", "uuid"].map((value) => <option key={value}>{value}</option>)}
               </Select>
             </label>
-            <label className="flex gap-2 text-sm"><input type="checkbox" checked={Boolean(values.allow_schema_changes)}
-              onChange={(event) => set("allow_schema_changes", event.target.checked)} />Allow schema changes</label>
           </>
+        )}
+        {(sql.includes(kind) || kind === "mongodb") && (
+          <label className="flex gap-2 text-sm"><input type="checkbox" checked={Boolean(values.allow_schema_changes)}
+            onChange={(event) => set("allow_schema_changes", event.target.checked)} />Allow schema changes</label>
         )}
         {kind === "mongodb" && (
           <label className="grid gap-1 text-sm">ID type
