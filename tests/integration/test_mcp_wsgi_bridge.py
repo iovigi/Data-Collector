@@ -7,6 +7,7 @@ callable IIS will call. The real MCP SDK client connects over HTTP.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import socket
 import threading
@@ -65,7 +66,10 @@ def wsgi_mcp():
         schema_json={"type": "object", "properties": {"note": {"type": "string"}}},
         searchable_fields=["note"],
     )
-    ctr.record_service.create_record(a, col["id"], {"note": "ALICE_ONLY"})
+    pdf = b"%PDF-1.7\n" + b"preview" * 45_000
+    record, _ = ctr.record_service.create_record(
+        a, col["id"], {"note": "ALICE_ONLY", "pdf_base64": base64.b64encode(pdf).decode("ascii")},
+    )
     ws_b = ctr.collection_service.create_workspace(b, slug="bob-ws", name="Bob")
 
     def mint(user: dict, fam: str) -> str:
@@ -89,6 +93,8 @@ def wsgi_mcp():
         "ws_a": ws_a["id"],
         "ws_b": ws_b["id"],
         "col_a": col["id"],
+        "record_id": record["id"],
+        "pdf": pdf,
     }
     server.shutdown()
     thread.join(timeout=5)
@@ -191,3 +197,26 @@ def test_path_routing():
     assert not is_mcp_path("/mcpx")
     assert not is_mcp_path("/api/v1/me")
     assert not is_mcp_path("/w/abc/mcp")
+
+
+def test_oauth_record_download_over_wsgi_bridge(wsgi_mcp):
+    async def get_link():
+        async with (
+            httpx.AsyncClient(
+                headers={"Authorization": f"Bearer {wsgi_mcp['tok_a']}"}, timeout=15,
+            ) as http,
+            streamable_http_client(wsgi_mcp["base"] + "/mcp", http_client=http) as (read, write, _),
+            ClientSession(read, write) as session,
+        ):
+            await session.initialize()
+            result = await session.call_tool("dc_download_attachment", {
+                "collection_id": wsgi_mcp["col_a"], "record_id": wsgi_mcp["record_id"],
+                "field": "pdf_base64",
+            })
+            return json.loads(result.content[0].text)
+
+    info = asyncio.run(get_link())
+    assert info["ok"] and info["size"] == len(wsgi_mcp["pdf"])
+    response = httpx.get(info["download_url"], headers={"Range": "bytes=17-422"})
+    assert response.status_code == 206
+    assert response.content == wsgi_mcp["pdf"][17:423]

@@ -11,3 +11,7 @@ See [setup.md](setup.md) for the full guide; the admin MCP page shows the exact 
   `claude mcp add --transport http data-collector <MCP_PUBLIC_URL> --header "Authorization: Bearer dcp_…"`.
 - **Claude Desktop config file:** it only runs stdio servers; use the `mcp-remote` bridge
   config shown on the MCP page.
+
+
+For individual records and original file downloads, see [Reading large records and
+original files over MCP](large-records.md).

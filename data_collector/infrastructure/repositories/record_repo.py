@@ -8,13 +8,16 @@ from __future__ import annotations
 import contextlib
 from typing import Any
 
-from bson import ObjectId
+from bson import BSON, ObjectId
 from pymongo import ASCENDING, DESCENDING, ReturnDocument
+from pymongo.collection import Collection
 from pymongo.cursor import Cursor
 from pymongo.database import Database
 
 from data_collector.domain.entities import utc_now
-from data_collector.domain.exceptions import ConflictError
+from data_collector.domain.exceptions import ConflictError, PayloadTooLargeError
+from data_collector.domain.record_fields import compact_data
+from data_collector.infrastructure.compact_records import compact_stage
 from data_collector.infrastructure.repositories.base import serialize_doc, to_object_id
 
 
@@ -177,6 +180,8 @@ class RecordRepository:
         cursor_filter: dict[str, Any] | None = None,
         projection: dict[str, int] | None = None,
         max_time_ms: int = 5000,
+        compact: bool = False,
+        max_result_bytes: int | None = None,
     ) -> list[dict[str, Any]]:
         parts: list[dict[str, Any]] = [
             self._scope(workspace_id, project_id, collection_id),
@@ -193,10 +198,43 @@ class RecordRepository:
         if sort_field == "_id":
             sort_spec = [("_id", sort_dir)]
 
+        if compact and isinstance(self._col, Collection):
+            pipeline: list[dict[str, Any]] = [
+                {"$match": query}, {"$sort": dict(sort_spec)}, {"$limit": limit},
+                compact_stage("$" + sort_field if sort_field.startswith("data.") else None),
+            ]
+            return self._serialize_page(
+                self._col.aggregate(pipeline, maxTimeMS=max_time_ms),
+                max_result_bytes, compact=compact,
+            )
         cur = self._col.find(query, projection).sort(sort_spec).limit(limit)
         with contextlib.suppress(TypeError, NotImplementedError):
             cur = cur.max_time_ms(max_time_ms)
-        return [s for d in cur if (s := serialize_doc(d)) is not None]
+        return self._serialize_page(cur, max_result_bytes, compact=compact)
+
+    @staticmethod
+    def _serialize_page(rows: Any, max_bytes: int | None, *, compact: bool) -> list[dict[str, Any]]:
+        output = []
+        size = 0
+        with contextlib.closing(rows):
+            for row in rows:
+                if compact:
+                    row["data"], omitted = compact_data(row.get("data") or {})
+                    if omitted:
+                        row["omitted_fields"] = sorted(
+                            set(row.get("omitted_fields", [])) | set(omitted)
+                        )
+                if max_bytes is not None:
+                    size += len(BSON.encode(row))
+                    if size > max_bytes:
+                        raise PayloadTooLargeError(
+                            "Record page exceeds the byte budget. Use a smaller limit or "
+                            "read individual records and attachments."
+                        )
+                result = serialize_doc(row)
+                if result is not None:
+                    output.append(result)
+        return output
 
     def stream_active_by_id(
         self,

@@ -37,7 +37,7 @@ from data_collector.services.collection_service import CollectionService
 from data_collector.services.dashboard_cache import DashboardCache
 from data_collector.services.m11_service import ALLOWED_WEBHOOK_EVENTS
 from data_collector.services.query_dsl import compile_filter
-from data_collector.services.record_service import _allowed_fields_for_collection
+from data_collector.services.record_service import filterable_fields_for_collection
 
 
 class AdminExtensionService:
@@ -506,7 +506,7 @@ class AdminExtensionService:
         if name is not None:
             updates["name"] = name.strip()
         if filter_ast is not None:
-            compile_filter(filter_ast, allowed_fields=_allowed_fields_for_collection(col))
+            compile_filter(filter_ast, allowed_fields=filterable_fields_for_collection(col))
             updates["filter"] = filter_ast
         if sort is not None:
             updates["sort"] = sort

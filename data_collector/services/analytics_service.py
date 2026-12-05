@@ -32,7 +32,7 @@ from data_collector.domain.exceptions import QueryTooBroadError, ValidationError
 from data_collector.domain.identities import Actor, Scope
 from data_collector.services.collection_service import CollectionService
 from data_collector.services.query_dsl import compile_filter, validate_field_name
-from data_collector.services.record_service import _allowed_fields_for_collection
+from data_collector.services.record_service import filterable_fields_for_collection
 
 MAX_GROUP_BY = 3
 MAX_METRICS = 10
@@ -312,7 +312,7 @@ class AnalyticsService:
             "collection_id": collection_id,
             "deleted_at": None,
         }
-        return base, _allowed_fields_for_collection(col)
+        return base, filterable_fields_for_collection(col)
 
     def _match(
         self, base: dict[str, Any], filter_ast: dict[str, Any] | None, allowed: set[str] | None

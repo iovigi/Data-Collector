@@ -131,3 +131,32 @@ def deployment_mongo_status() -> ResponseReturnValue:
 def change_deployment_mongo() -> ResponseReturnValue:
     dto = MongoSettingsRequest.model_validate(_body())
     return jsonify(get_container().data_sources.stage_mongo(get_current_actor(), dto.uri))
+
+
+class McpResponseSettingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    max_output_bytes: int | None = Field(strict=True)
+
+
+@data_sources_bp.get("/deployment/mcp")
+@require_auth(is_mutation=False)
+def deployment_mcp_status() -> ResponseReturnValue:
+    container = get_container()
+    container.data_sources.require_superadmin(get_current_actor())
+    return jsonify(container.mcp_response_settings.status())
+
+
+@data_sources_bp.put("/deployment/mcp")
+@require_auth(is_mutation=True)
+def change_deployment_mcp() -> ResponseReturnValue:
+    container = get_container()
+    actor = get_current_actor()
+    container.data_sources.require_superadmin(actor)
+    dto = McpResponseSettingsRequest.model_validate(_body())
+    result = container.mcp_response_settings.set(dto.max_output_bytes)
+    container.audit_service.record(
+        tenant=None, actor_id=actor.principal_id, action="deployment.mcp_configure",
+        target="deployment:mcp", decision="allow",
+        metadata={"max_output_bytes": dto.max_output_bytes},
+    )
+    return jsonify(result)

@@ -328,7 +328,7 @@ class DataSourceService:
         )
         return {"file": file_id, "bytes": len(raw)}
 
-    def _superadmin(self, actor: Actor) -> None:
+    def require_superadmin(self, actor: Actor) -> None:
         if (
             actor.principal_type != PrincipalType.USER
             or actor.workspace_id is not None
@@ -341,7 +341,7 @@ class DataSourceService:
             raise AuthorizationError("Deployment administrator privileges required")
 
     def mongo_status(self, actor: Actor) -> dict[str, Any]:
-        self._superadmin(actor)
+        self.require_superadmin(actor)
         override = self.registry.mongo_override()
         desired = override or self.registry.settings.mongodb_uri
         return {
@@ -350,7 +350,7 @@ class DataSourceService:
         }
 
     def stage_mongo(self, actor: Actor, uri: str | None) -> dict[str, Any]:
-        self._superadmin(actor)
+        self.require_superadmin(actor)
         current = self._active_mongo_uri
         candidate = uri or self.registry.settings.mongodb_uri
         if uri is not None:

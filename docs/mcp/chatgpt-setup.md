@@ -11,3 +11,7 @@ See [setup.md](setup.md) for the full guide; the admin MCP page shows the exact 
 ChatGPT registers itself (dynamic client registration) with
 `https://chatgpt.com/connector_platform_oauth_redirect`; nothing needs to be preconfigured
 on the server.
+
+
+For individual records and original file downloads, see [Reading large records and
+original files over MCP](large-records.md).

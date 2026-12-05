@@ -240,8 +240,10 @@ def test_mcp_http_oauth_metadata_and_origin_guards(mcp_ctx):
 def test_mcp_response_size_cap():
     big = {"ok": True, "items": [{"v": "x" * 1000} for _ in range(20)]}
     capped = cap_tool_response(big, max_bytes=4096)
-    assert capped["truncated"] is True
-    assert len(capped["items"]) < 20
+    assert capped["ok"] is False
+    assert "items" not in capped
+    assert capped["error"]["details"] == [{"max_bytes": 4096, "reason": "response_budget"}]
+    assert cap_tool_response(big, max_bytes=0) == big
 
 
 async def test_mcp_source_settings_require_explicit_scope(mcp_ctx, tmp_path):

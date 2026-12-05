@@ -580,6 +580,9 @@ class OAuthService:
             is_mcp=is_mcp,
             mcp_allow_writes=self._settings.mcp_allow_writes,
             credential="oauth",
+            token_id=jti if isinstance(jti, str) else None,
+            grant_id=fam if isinstance(fam, str) else None,
+            expires_at=int(payload["exp"]) if "exp" in payload else None,
         )
 
     # ── connected clients (grants) ────────────────────────────────────────────

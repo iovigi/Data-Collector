@@ -5,6 +5,7 @@ import { CheckCircle2, KeyRound, PlugZap, XCircle } from "lucide-react";
 import { apiFetch } from "@/lib/api/client";
 import type { McpConnectionCheck, McpGrant, McpToken, WorkspaceCapabilities } from "@/lib/api/types";
 import { AppShell } from "@/components/layout/AppShell";
+import { McpResponsePolicyCard } from "@/components/McpResponsePolicyCard";
 import { useToast } from "@/components/providers";
 import {
   Badge,
@@ -126,16 +127,19 @@ export function TokensCard({
   writesEnabled,
   onCreated,
   canManageSources = false,
+  canExport = false,
 }: {
   wid: string;
   writesEnabled: boolean;
   canManageSources?: boolean;
+  canExport?: boolean;
   onCreated: (token: string) => void;
 }) {
   const qc = useQueryClient();
   const { toast } = useToast();
   const [name, setName] = useState("Claude Code");
   const [allowWrites, setAllowWrites] = useState(false);
+  const [allowExport, setAllowExport] = useState(false);
   const [manageSources, setManageSources] = useState(false);
   const [fresh, setFresh] = useState<McpToken | null>(null);
 
@@ -153,6 +157,7 @@ export function TokensCard({
             "workspace:read",
             "collection:read",
             "records:read",
+            ...(allowExport && canExport ? ["export:read", "jobs:read"] : []),
             ...(allowWrites && writesEnabled ? ["records:write"] : []),
             ...(manageSources && writesEnabled && canManageSources ? ["sources:manage"] : []),
           ],
@@ -183,7 +188,7 @@ export function TokensCard({
       <p className="text-sm text-[hsl(var(--muted-foreground))]">
         For clients that send a header instead of signing in (Claude Code, scripts). A token belongs
         to you and this workspace, works only on the MCP endpoint, and is read-only unless you allow
-        changes.
+        changes. Record reading and individual file downloads use the default records:read scope.
       </p>
       <form
         className="flex flex-wrap items-end gap-2"
@@ -213,6 +218,13 @@ export function TokensCard({
             <input type="checkbox" disabled={!writesEnabled} checked={manageSources}
               onChange={(event) => setManageSources(event.target.checked)} />
             Manage data sources
+          </label>
+        )}
+        {canExport && (
+          <label className="flex items-center gap-2 pb-2 text-sm">
+            <input type="checkbox" checked={allowExport}
+              onChange={(event) => setAllowExport(event.target.checked)} />
+            Allow bulk collection exports
           </label>
         )}
         <Button type="submit" size="sm" disabled={create.isPending || !name.trim()}>
@@ -362,6 +374,7 @@ export default function McpConnectionsPage() {
             </div>
             <Snippet label={`Workspace: ${info.data.workspace.name}`} text={info.data.mcp_url} />
           </Card>
+          <McpResponsePolicyCard />
           <ConnectionCheckCard wid={wid} />
           <div className="grid gap-6 lg:grid-cols-2">
             {guides.map((g) => (
@@ -369,7 +382,8 @@ export default function McpConnectionsPage() {
             ))}
           </div>
           <TokensCard wid={wid} writesEnabled={info.data.writes_enabled} onCreated={setToken}
-            canManageSources={caps.data?.scopes?.includes("sources:manage")} />
+            canManageSources={caps.data?.scopes?.includes("sources:manage")}
+            canExport={caps.data?.features.can_export} />
           <GrantsCard wid={wid} showOwner={caps.data?.features.can_manage_all_mcp_connections ?? false} />
         </div>
       )}

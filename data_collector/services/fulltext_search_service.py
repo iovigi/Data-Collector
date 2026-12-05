@@ -4,16 +4,25 @@ from __future__ import annotations
 
 import re
 import threading
+from collections.abc import Iterator
 from typing import Any
 
 from bson import ObjectId
+from pymongo.collection import Collection
 from pymongo.database import Database
 from pymongo.errors import ExecutionTimeout
 
 from data_collector.config import Settings
 from data_collector.domain.exceptions import SearchBackendUnavailableError, ValidationError
 from data_collector.domain.identities import Actor, Scope
+from data_collector.domain.record_fields import (
+    compact_data,
+    field_readable,
+    is_attachment_name,
+    redact_data,
+)
 from data_collector.infrastructure.auxiliary_cache import AuxiliaryCache
+from data_collector.infrastructure.compact_records import compact_stage
 from data_collector.infrastructure.repositories.base import serialize_doc
 from data_collector.infrastructure.search_backend import SearchBackend
 from data_collector.services.collection_service import CollectionService
@@ -166,21 +175,33 @@ class FulltextSearchService:
             oids = {ObjectId(hit.source_id) for hit in hits if ObjectId.is_valid(hit.source_id)}
             hydrated: dict[str, dict[str, Any]] = {}
             if oids:
-                cursor_docs = (
-                    self._records_col.find(
-                        {
-                            "workspace_id": col["workspace_id"],
-                            "project_id": col["project_id"],
-                            "collection_id": collection_id,
-                            "deleted_at": None,
-                            "_id": {"$in": list(oids)},
-                        }
+                query_scope = {
+                    "workspace_id": col["workspace_id"],
+                    "project_id": col["project_id"],
+                    "collection_id": collection_id,
+                    "deleted_at": None,
+                    "_id": {"$in": list(oids)},
+                }
+                cursor_docs: Iterator[dict[str, Any]]
+                if actor.is_mcp and isinstance(self._records_col, Collection):
+                    cursor_docs = self._records_col.aggregate(
+                        [{"$match": query_scope}, {"$limit": len(oids)}, compact_stage()],
+                        hint="_id_", maxTimeMS=self._settings.max_query_time_ms,
                     )
-                    .hint("_id_")
-                    .limit(len(oids))
-                    .max_time_ms(self._settings.max_query_time_ms)
-                )
+                else:
+                    cursor_docs = (
+                        self._records_col.find(query_scope).hint("_id_").limit(len(oids))
+                        .max_time_ms(self._settings.max_query_time_ms)
+                    )
                 for raw in cursor_docs:
+                    if actor.is_mcp:
+                        raw["data"], omitted = compact_data(raw.get("data") or {})
+                        fields_omitted = set(raw.pop("omitted_fields", ())).union(omitted)
+                        if fields_omitted:
+                            raw["omitted_fields"] = sorted(
+                                field for field in fields_omitted if field_readable(col, field)
+                            )
+                    raw["data"] = redact_data(col, raw.get("data") or {})
                     ser = serialize_doc(raw)
                     if ser is not None:
                         hydrated[ser["id"]] = ser
@@ -198,7 +219,12 @@ class FulltextSearchService:
                 hit.source_version is not None and hit.source_version != rec.get("version")
             ):
                 continue
-            items.append({"record": rec, "highlights": hit.highlights, "score": hit.score})
+            highlights = [
+                highlight for highlight in hit.highlights
+                if field_readable(col, highlight.get("path", "").replace("[]", ""))
+                and not any(is_attachment_name(key) for key in highlight.get("path", "").split("."))
+            ]
+            items.append({"record": rec, "highlights": highlights, "score": hit.score})
 
         next_cursor = None
         if result.has_more and result.next_cursor is not None:

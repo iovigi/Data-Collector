@@ -30,30 +30,21 @@ def map_domain_error(exc: Exception) -> dict[str, Any]:
 
 
 def cap_tool_response(payload: dict[str, Any], max_bytes: int) -> dict[str, Any]:
-    """Enforce maximum serialized response size; truncate `items` list if needed."""
-    raw = json.dumps(payload, default=str).encode("utf-8")
-    if len(raw) <= max_bytes:
+    """Reject oversized payloads atomically so a cursor cannot silently skip entries."""
+    if max_bytes <= 0:
         return payload
-
-    if "items" in payload and isinstance(payload["items"], list):
-        items = list(payload["items"])
-        while (
-            items
-            and len(
-                json.dumps({**payload, "items": items, "truncated": True}, default=str).encode(
-                    "utf-8"
-                )
-            )
-            > max_bytes
-        ):
-            items.pop()
-        return {**payload, "items": items, "truncated": True}
-
-    return {
-        "ok": False,
-        "error": {
-            "code": "INVALID_ARGUMENT",
-            "message": f"Response exceeds max {max_bytes} bytes; refine fields or limit",
-            "details": [],
-        },
-    }
+    size = 0
+    encoder = json.JSONEncoder(default=str, ensure_ascii=False, indent=2)
+    for part in encoder.iterencode(payload):
+        size += len(part.encode("utf-8"))
+        if size > max_bytes:
+            return {
+                "ok": False,
+                "error": {
+                    "code": "INVALID_ARGUMENT",
+                    "message": f"Response exceeds JSON budget of {max_bytes} bytes. "
+                    "Select fewer fields or rows, read field chunks, or request a download URL.",
+                    "details": [{"max_bytes": max_bytes, "reason": "response_budget"}],
+                },
+            }
+    return payload

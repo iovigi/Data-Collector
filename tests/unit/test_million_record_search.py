@@ -31,6 +31,7 @@ def test_build_search_document_nested_bounds_and_redaction() -> None:
             "tags": ["alpha", "beta", "gamma"],
             "orders": [{"product": {"name": "Sensor"}}, {"product": {"name": "Gateway"}}],
             "blob": "A" * 300,
+            "wrapped": ("A" * 76 + "\n") * 5,
             "huge_list": list(range(150)),
         },
     }
@@ -46,6 +47,7 @@ def test_build_search_document_nested_bounds_and_redaction() -> None:
     assert doc.text_fields["orders[].product.name"] == "Sensor | Gateway"
     assert "details.api_key" not in doc.text_fields
     assert "blob" not in doc.text_fields
+    assert "wrapped" not in doc.text_fields
     assert doc.extraction_truncated is True
 
 

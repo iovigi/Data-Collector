@@ -261,6 +261,7 @@ class AuthService:
             is_mcp=is_mcp,
             mcp_allow_writes=self._settings.mcp_allow_writes,
             credential=kind,
+            expires_at=int(expires_at.timestamp()) if isinstance(expires_at, datetime) else None,
         )
 
     def create_api_key(

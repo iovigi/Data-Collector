@@ -98,3 +98,7 @@ class Actor:
     mcp_allow_writes: bool = False
     # How the caller authenticated: session | api_key | mcp_pat | oauth (audit attribution)
     credential: str | None = None
+    # Verified credential references for short-lived record download capabilities.
+    token_id: str | None = None
+    grant_id: str | None = None
+    expires_at: int | None = None

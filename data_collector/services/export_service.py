@@ -23,7 +23,7 @@ from data_collector.infrastructure.storage import ArtifactStore
 from data_collector.services.audit_service import AuditService
 from data_collector.services.collection_service import CollectionService
 from data_collector.services.query_dsl import compile_filter
-from data_collector.services.record_service import _allowed_fields_for_collection
+from data_collector.services.record_service import filterable_fields_for_collection
 
 ALLOWED_EXPORT_FORMATS = frozenset({"json", "jsonl", "csv"})
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
@@ -77,7 +77,7 @@ class ExportService:
             actor, collection_id, required_scope=Scope.EXPORT_READ
         )
         ws_id = col["workspace_id"]
-        allowed = _allowed_fields_for_collection(col)
+        allowed = filterable_fields_for_collection(col)
         compile_filter(filter_ast, allowed_fields=allowed)
 
         job = self._jobs.create(
@@ -151,7 +151,7 @@ class ExportService:
                 job_id, "failed", error_summary="Collection not found", finished_at=utc_now()
             )
 
-        allowed = _allowed_fields_for_collection(col)
+        allowed = filterable_fields_for_collection(col)
         mongo_filter = compile_filter(params.get("filter"), allowed_fields=allowed)
         fmt = params["format"]
         artifact_key = f"{job['workspace_id']}/exports/{job_id}.{fmt}"

@@ -82,6 +82,12 @@ missing/null/empty ("unknown"; a missing value never counts as `false`), and the
 default 15 s) and no disk spill; an over-broad query returns `QUERY_TOO_BROAD`. The admin
 **Usage & Analytics** page uses the same engine, so the numbers match.
 
+## Large records and files
+
+Use the [large-record and file workflows](large-records.md) to read dynamic fields,
+download original files and configure the response budget. Individual file downloads use
+the same read scope as the record. Bulk export tools have a separate scope.
+
 ## Auditing
 
 Every MCP tool call writes an `mcp.tool_call` audit event with the user, the credential

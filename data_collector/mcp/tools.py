@@ -5,12 +5,19 @@ from __future__ import annotations
 import contextlib
 import json
 from datetime import UTC, datetime, timedelta
+from threading import BoundedSemaphore
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
+from starlette.concurrency import run_in_threadpool
 
 from data_collector.container import Container
-from data_collector.domain.exceptions import AuthorizationError, ValidationError
+from data_collector.domain.exceptions import (
+    AuthorizationError,
+    PayloadTooLargeError,
+    ServiceUnavailableError,
+    ValidationError,
+)
 from data_collector.domain.identities import Scope
 from data_collector.domain.policies import require_workspace_membership
 from data_collector.domain.source_indexes import IndexChange
@@ -18,6 +25,7 @@ from data_collector.infrastructure.crypto import sign_intent_token, verify_inten
 from data_collector.infrastructure.metrics import MCP_TOOL_CALLS
 from data_collector.mcp.auth import get_mcp_actor
 from data_collector.mcp.contracts import cap_tool_response, map_domain_error
+from data_collector.services.record_service import filterable_fields_for_collection
 
 SERVER_INSTRUCTIONS = """\
 Data Collector: structured records grouped as workspace > project > collection.
@@ -64,7 +72,11 @@ def build_mcp_server(
         json_response=json_response,
         transport_security=transport_security,
     )
-    max_bytes = container.settings.mcp_max_output_bytes
+    output_slots = BoundedSemaphore(getattr(container.settings, "mcp_output_concurrency", 4))
+
+    def _output_limit() -> int:
+        return container.mcp_response_settings.limit()
+
 
     def _audit_call(
         tool_name: str, decision: str, args: dict[str, Any], error_code: str | None
@@ -112,10 +124,18 @@ def build_mcp_server(
 
     def _run(tool_name: str, fn: Any, **args: Any) -> dict[str, Any]:
         try:
-            res = fn()
-            MCP_TOOL_CALLS.labels(tool=tool_name, decision="allow").inc()
-            _audit_call(tool_name, "allow", args, None)
-            return cap_tool_response({"ok": True, **res}, max_bytes)
+            if not output_slots.acquire(blocking=False):
+                raise ServiceUnavailableError(
+                    "MCP response concurrency limit reached", retry_after=3
+                )
+            try:
+                result = cap_tool_response({"ok": True, **fn()}, _output_limit())
+            finally:
+                output_slots.release()
+            decision = "allow" if result["ok"] else "deny"
+            MCP_TOOL_CALLS.labels(tool=tool_name, decision=decision).inc()
+            _audit_call(tool_name, decision, args, None if result["ok"] else "INVALID_ARGUMENT")
+            return result
         except Exception as exc:
             MCP_TOOL_CALLS.labels(tool=tool_name, decision="deny").inc()
             mapped = map_domain_error(exc)
@@ -169,6 +189,7 @@ def build_mcp_server(
             actor = get_mcp_actor()
             col = container.collection_service.get_collection(actor, collection_id)
             profile = container.analytics.describe_fields(actor, collection_id)
+            filterable = filterable_fields_for_collection(col)
             keys = (
                 "id",
                 "slug",
@@ -185,6 +206,11 @@ def build_mcp_server(
                 "sampled_records": profile["sampled_records"],
                 "fields": profile["fields"],
                 "builtin_fields": profile["builtin_fields"],
+                "field_policies": {
+                    "searchable_fields": col.get("searchable_fields", []),
+                    "filterable_fields": sorted(filterable) if filterable is not None else None,
+                    "readable_fields": "record_fields_including_dynamic",
+                },
             }
 
         return _run("dc_describe_collection", _exec, collection_id=collection_id)
@@ -296,7 +322,7 @@ def build_mcp_server(
         return _run("dc_histogram", _exec, collection_id=collection_id)
 
     @mcp.tool()
-    def dc_get_record(collection_id: str, record_id: str) -> dict[str, Any]:
+    async def dc_get_record(collection_id: str, record_id: str) -> dict[str, Any]:
         """Fetch a single record by ID from an authorized collection."""
 
         def _exec() -> dict[str, Any]:
@@ -304,10 +330,77 @@ def build_mcp_server(
             rec = container.record_service.get_record(actor, collection_id, record_id)
             return {"record": rec}
 
-        return _run("dc_get_record", _exec, collection_id=collection_id, record_id=record_id)
+        return await run_in_threadpool(
+            _run, "dc_get_record", _exec, collection_id=collection_id, record_id=record_id
+        )
+
+    async def _record_read(
+        name: str, method: str, collection_id: str, record_id: str, *args: Any,
+    ) -> dict[str, Any]:
+        def invoke() -> dict[str, Any]:
+            service_method = getattr(container.record_attachments, method)
+            return dict(service_method(get_mcp_actor(), collection_id, record_id, *args))
+
+        return await run_in_threadpool(
+            _run, name, invoke, collection_id=collection_id, record_id=record_id,
+        )
 
     @mcp.tool()
-    def dc_search_records(
+    async def dc_get_record_fields(
+        collection_id: str, record_id: str, fields: list[str],
+    ) -> dict[str, Any]:
+        """Read selected fields of one record, including dynamic and nested dotted paths."""
+        return await _record_read(
+            "dc_get_record_fields", "fields", collection_id, record_id, fields,
+        )
+
+    @mcp.tool()
+    async def dc_get_record_metadata(collection_id: str, record_id: str) -> dict[str, Any]:
+        """Read the record version, tenant metadata and field names without loading values."""
+        return await _record_read("dc_get_record_metadata", "metadata", collection_id, record_id)
+
+    @mcp.tool()
+    async def dc_list_record_attachments(
+        collection_id: str, record_id: str, fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """List file metadata and SHA-256 without file content. Specify paths for nested files."""
+        return await _record_read(
+            "dc_list_record_attachments", "list", collection_id, record_id, fields,
+        )
+
+    @mcp.tool()
+    async def dc_download_attachment(
+        collection_id: str, record_id: str, field: str,
+    ) -> dict[str, Any]:
+        """Get a short-lived URL for the original file. Requires only record read access."""
+        return await _record_read(
+            "dc_download_attachment", "download_link", collection_id, record_id, field,
+        )
+
+    @mcp.tool()
+    async def dc_read_attachment_chunk(
+        collection_id: str, record_id: str, field: str, offset: int = 0,
+        chunk_size: int = 16384, record_version: int | None = None,
+    ) -> dict[str, Any]:
+        """Read decoded file bytes in Base64 chunks. Reuse record_version when resuming."""
+        return await _record_read(
+            "dc_read_attachment_chunk", "attachment_chunk", collection_id, record_id,
+            field, offset, chunk_size, record_version,
+        )
+
+    @mcp.tool()
+    async def dc_read_field_chunk(
+        collection_id: str, record_id: str, field: str, offset: int = 0,
+        chunk_size: int = 16384, record_version: int | None = None,
+    ) -> dict[str, Any]:
+        """Read UTF-8 bytes of text/Base64 or JSON. Decode each Base64 chunk before joining."""
+        return await _record_read(
+            "dc_read_field_chunk", "field_chunk", collection_id, record_id,
+            field, offset, chunk_size, record_version,
+        )
+
+    @mcp.tool()
+    async def dc_search_records(
         collection_id: str,
         filter: dict[str, Any] | None = None,
         sort: list[dict[str, str]] | None = None,
@@ -331,9 +424,12 @@ def build_mcp_server(
                 fields=fields,
                 limit=min(limit, 100),
                 cursor=cursor,
+                max_result_bytes=_output_limit(),
             )
 
-        return _run("dc_search_records", _exec, collection_id=collection_id)
+        return await run_in_threadpool(
+            _run, "dc_search_records", _exec, collection_id=collection_id
+        )
 
     @mcp.tool()
     def dc_count_records(
@@ -510,7 +606,9 @@ def build_mcp_server(
 
         def _exec() -> dict[str, Any]:
             actor = get_mcp_actor()
-            return container.saved_queries.run(actor, saved_query_id, cursor=cursor)
+            return container.saved_queries.run(
+                actor, saved_query_id, cursor=cursor, max_result_bytes=_output_limit()
+            )
 
         return _run("dc_run_saved_query", _exec)
 
@@ -669,33 +767,35 @@ def build_mcp_server(
             workspace_id=workspace_id,
         )
 
+    def _resource_json(payload: dict[str, Any]) -> str:
+        if not cap_tool_response({"ok": True, **payload}, _output_limit())["ok"]:
+            raise PayloadTooLargeError("Resource exceeds the JSON budget. Use paginated tools.")
+        return json.dumps(payload, default=str, ensure_ascii=False)
+
     @mcp.resource("dc://workspaces/{wid}/projects/{pid}/collections")
     def resource_collections(wid: str, pid: str) -> str:
         actor = get_mcp_actor()
         role = container.workspaces.get_membership_role(wid, actor.principal_id)
         require_workspace_membership(actor, wid, role, Scope.COLLECTION_READ)
         items = container.collection_service.list_collections(actor, pid)
-        return json.dumps({"items": items}, default=str)
+        return _resource_json({"items": items})
 
     @mcp.resource("dc://collections/{cid}/schema")
     def resource_schema(cid: str) -> str:
         actor = get_mcp_actor()
         col = container.collection_service.get_collection(actor, cid)
-        return json.dumps(
-            {
-                "collection_id": col["id"],
-                "slug": col["slug"],
-                "schema_json": col["schema_json"],
-                "searchable_fields": col["searchable_fields"],
-            },
-            default=str,
-        )
+        return _resource_json({
+            "collection_id": col["id"],
+            "slug": col["slug"],
+            "schema_json": col["schema_json"],
+            "searchable_fields": col["searchable_fields"],
+        })
 
     @mcp.resource("dc://collections/{cid}/records/{rid}")
     def resource_record(cid: str, rid: str) -> str:
         actor = get_mcp_actor()
         rec = container.record_service.get_record(actor, cid, rid)
-        return json.dumps(rec, default=str)
+        return _resource_json(rec)
 
     # MCP Prompts
     @mcp.prompt()

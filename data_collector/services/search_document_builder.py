@@ -15,6 +15,12 @@ from typing import Any
 
 from bson import ObjectId
 
+from data_collector.domain.record_fields import (
+    is_attachment_name,
+    is_attachment_value,
+    is_encoded_content,
+)
+
 _DEFAULT_SENSITIVE_KEYS = frozenset(
     {
         "password",
@@ -29,7 +35,6 @@ _DEFAULT_SENSITIVE_KEYS = frozenset(
         "ssn",
     }
 )
-_BASE64_BLOB_RE = re.compile(r"^[A-Za-z0-9+/=_-]{256,}$")
 _WHITESPACE_RE = re.compile(r"\s+")
 
 
@@ -140,7 +145,7 @@ def build_search_document(
         if depth > max_depth:
             state["truncated"] = True
             return
-        if node is None:
+        if node is None or is_attachment_value(node):
             return
         if isinstance(node, (bytes, bytearray, memoryview)):
             state["truncated"] = True
@@ -158,7 +163,7 @@ def build_search_document(
             _add_value(path, node.isoformat())
             return
         if isinstance(node, str):
-            if _BASE64_BLOB_RE.match(node.strip()):
+            if is_encoded_content(node):
                 state["truncated"] = True
                 return
             _add_value(path, node)
@@ -174,7 +179,7 @@ def build_search_document(
         if isinstance(node, dict):
             for raw_key, val in node.items():
                 key_str = str(raw_key)
-                if key_str.lower() in excluded:
+                if key_str.lower() in excluded or is_attachment_name(key_str):
                     continue
                 escaped = _escape_segment(key_str)
                 child_path = f"{path}.{escaped}" if path else escaped

@@ -12,7 +12,7 @@ _ID = r"[a-f0-9]{24}"
 
 _PATTERNS = [
     r"me",
-    r"deployment/mongodb",
+    r"deployment/(?:mongodb|mcp)",
     rf"workspaces/{_ID}/sources(?:/[a-z0-9][a-z0-9_-]{{0,62}}(?:/rows|/file|/indexes)?)?",
     r"openapi\.json",
     r"workspaces",

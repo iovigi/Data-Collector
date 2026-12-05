@@ -7,11 +7,14 @@ import hashlib
 import hmac
 import secrets
 from collections.abc import AsyncIterator
+from copy import deepcopy
 from typing import Any
 from urllib.parse import urlencode, urlparse
 
+import anyio
 import uvicorn
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -38,6 +41,7 @@ from data_collector.mcp.consent import (
     render_message,
     render_signin,
 )
+from data_collector.mcp.downloads import DownloadAccessLogFilter, download_endpoint
 from data_collector.mcp.tools import build_mcp_server
 
 _PUBLIC_PATHS = frozenset(
@@ -85,7 +89,9 @@ class MCPAuthASGIMiddleware:
             return
 
         path = scope.get("path", "")
-        if path in _PUBLIC_PATHS:
+        if path in _PUBLIC_PATHS or (
+            path.startswith("/mcp/download/") and scope["method"] in {"GET", "HEAD"}
+        ):
             await self.app(scope, receive, send)
             return
 
@@ -99,7 +105,7 @@ class MCPAuthASGIMiddleware:
             return
 
         try:
-            actor = resolve_http_actor(self.container, headers)
+            actor = await run_in_threadpool(resolve_http_actor, self.container, headers)
         except AuthenticationError as exc:
             resp = JSONResponse(
                 {"error": {"code": "UNAUTHENTICATED", "message": exc.message}},
@@ -115,6 +121,71 @@ class MCPAuthASGIMiddleware:
             await self.app(scope, receive, send)
         finally:
             reset_mcp_actor(token)
+
+
+class McpRequestBudget:
+    """Bound JSON-RPC and OAuth POST bodies, including chunked requests."""
+
+    def __init__(self, app: ASGIApp, limit: int, concurrency: int) -> None:
+        self.app = app
+        self.limit = limit
+        self.slots = anyio.CapacityLimiter(concurrency)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["method"] != "POST":
+            await self.app(scope, receive, send)
+            return
+        try:
+            self.slots.acquire_nowait()
+        except anyio.WouldBlock:
+            await JSONResponse(
+                {"error": "MCP request concurrency limit reached"}, status_code=503,
+                headers={"Retry-After": "3", "Cache-Control": "no-store"},
+            )(scope, receive, send)
+            return
+        try:
+            await self._receive_post(scope, receive, send)
+        finally:
+            self.slots.release()
+
+    async def _receive_post(self, scope: Scope, receive: Receive, send: Send) -> None:
+        limit = min(self.limit, 65_536) if scope["path"].startswith("/oauth/") else self.limit
+        length = dict(scope.get("headers", [])).get(b"content-length", b"")
+        body = bytearray()
+        try:
+            if length and (not length.isdigit() or len(length) > 10 or int(length) > limit):
+                raise ValueError
+            with anyio.fail_after(15):
+                while True:
+                    message = await receive()
+                    if message["type"] == "http.disconnect":
+                        return
+                    part = message.get("body", b"")
+                    if len(body) + len(part) > limit:
+                        raise ValueError
+                    body.extend(part)
+                    if not message.get("more_body"):
+                        break
+        except (ValueError, TimeoutError) as exc:
+            status = 408 if isinstance(exc, TimeoutError) else 413
+            await JSONResponse(
+                {"error": "MCP request exceeds the body or time budget"},
+                status_code=status, headers={"Cache-Control": "no-store"},
+            )(scope, receive, send)
+            return
+
+        consumed = False
+
+        async def replay() -> Any:
+            nonlocal consumed
+            if consumed:
+                return await receive()
+            consumed = True
+            buffered = bytes(body)
+            body.clear()
+            return {"type": "http.request", "body": buffered, "more_body": False}
+
+        await self.app(scope, replay, send)
 
 
 async def _read_body(request: Request) -> dict[str, Any] | None:
@@ -532,6 +603,10 @@ def create_mcp_http_app(
             )
 
     routes: list[Any] = [
+        Route(
+            "/mcp/download/{secret}", download_endpoint(ctr.record_attachments),
+            methods=["GET", "HEAD"],
+        ),
         Route("/health/live", health_live, methods=["GET"]),
         Route("/.well-known/oauth-protected-resource", oauth_protected_resource, methods=["GET"]),
         # RFC 9728 path-suffixed form for a resource at /mcp (tried first by MCP clients).
@@ -561,6 +636,9 @@ def create_mcp_http_app(
             yield
 
     app = Starlette(routes=routes, lifespan=lifespan)
+    app.add_middleware(
+        McpRequestBudget, limit=cfg.mcp_max_request_bytes, concurrency=cfg.mcp_output_concurrency,
+    )
     app.add_middleware(MCPAuthASGIMiddleware, container=ctr, cfg=cfg)
     app.add_middleware(
         CORSMiddleware,
@@ -575,4 +653,7 @@ def main() -> None:
     cfg = get_settings()
     configure_logging(cfg.log_level)
     app = create_mcp_http_app(cfg)
-    uvicorn.run(app, host=cfg.mcp_host, port=cfg.mcp_port)
+    log_config = deepcopy(uvicorn.config.LOGGING_CONFIG)
+    log_config["filters"] = {"download_privacy": {"()": DownloadAccessLogFilter}}
+    log_config["handlers"]["access"]["filters"] = ["download_privacy"]
+    uvicorn.run(app, host=cfg.mcp_host, port=cfg.mcp_port, log_config=log_config)

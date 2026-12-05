@@ -52,7 +52,9 @@ from data_collector.services.m11_service import (
     WebhookService,
 )
 from data_collector.services.mcp_access_service import McpAccessService
+from data_collector.services.mcp_response_settings import McpResponseSettings
 from data_collector.services.pipeline_service import PipelineService
+from data_collector.services.record_attachments import RecordAttachments
 from data_collector.services.record_service import RecordService
 from data_collector.services.search_indexer import SearchIndexer
 
@@ -92,6 +94,8 @@ class Container:
     admin_ext: AdminExtensionService
     analytics: AnalyticsService
     mcp_access: McpAccessService
+    mcp_response_settings: McpResponseSettings
+    record_attachments: RecordAttachments
     auxiliary_cache: AuxiliaryCache
     collection_counts: CollectionCountService
     search_backend: SearchBackend
@@ -322,6 +326,10 @@ def build_container(
         job_queue=JobQueue(redis_mgr.client, jobs) if cfg.jobs_async else None,
         analytics=analytics,
         mcp_access=mcp_access,
+        mcp_response_settings=McpResponseSettings(db, cfg),
+        record_attachments=RecordAttachments(
+            db, cfg, collection_service, api_keys, audit_service, auxiliary_cache
+        ),
         auxiliary_cache=auxiliary_cache,
         collection_counts=collection_counts,
         search_backend=search_backend,

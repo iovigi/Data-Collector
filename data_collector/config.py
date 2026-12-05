@@ -102,7 +102,13 @@ class Settings(BaseSettings):
     mcp_public_url: str = Field(default="http://127.0.0.1:8001/mcp")
     mcp_host: str = Field(default="127.0.0.1")
     mcp_port: int = Field(default=8001, ge=1, le=65535)
-    mcp_max_output_bytes: int = Field(default=262_144, ge=4096)
+    mcp_max_output_bytes: int = Field(default=1_048_576, ge=0, le=33_554_432)
+    mcp_json_safety_bytes: int = Field(default=16_777_216, ge=4096, le=33_554_432)
+    mcp_max_request_bytes: int = Field(default=1_048_576, ge=4096, le=16_777_216)
+    mcp_output_concurrency: int = Field(default=4, ge=1, le=16)
+    mcp_attachment_max_bytes: int = Field(default=268_435_456, ge=1024, le=2_147_483_648)
+    mcp_attachment_concurrency: int = Field(default=4, ge=1, le=32)
+    mcp_download_ttl_seconds: int = Field(default=180, ge=10, le=900)
     mcp_allow_writes: bool = Field(default=False)
 
     # Metrics
@@ -193,6 +199,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_security(self) -> Settings:
+        if 0 < self.mcp_max_output_bytes < 4096:
+            raise ValueError("MCP_MAX_OUTPUT_BYTES must be zero or at least 4096")
         secret = self.jwt_secret_key.strip()
         if self.app_env == "production":
             if secret in _WEAK_SECRETS or len(secret) < 32:

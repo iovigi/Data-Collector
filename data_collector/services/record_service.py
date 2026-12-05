@@ -23,6 +23,12 @@ from data_collector.domain.exceptions import (
     ValidationError,
 )
 from data_collector.domain.identities import Actor, Scope
+from data_collector.domain.record_fields import (
+    checked_path,
+    field_readable,
+    redact_data,
+    value_at,
+)
 from data_collector.infrastructure.crypto import hash_token
 from data_collector.infrastructure.logging import get_request_id
 from data_collector.infrastructure.repositories.base import serialize_doc
@@ -92,14 +98,21 @@ def _validate_against_collection_schema(schema_json: dict[str, Any], data: dict[
         ) from exc
 
 
-def _allowed_fields_for_collection(col: dict[str, Any]) -> set[str] | None:
-    props = col.get("schema_json", {}).get("properties")
+def filterable_fields_for_collection(col: dict[str, Any]) -> set[str] | None:
+    """Use an explicit filter policy when present, preserving legacy defaults."""
+    schema = col.get("schema_json") or {}
+    filterable = schema.get("x-filterable-fields")
+    if isinstance(filterable, list):
+        return {
+            field for field in filterable if isinstance(field, str) and field_readable(col, field)
+        }
+    props = schema.get("properties")
     searchable = set(col.get("searchable_fields") or [])
-    if isinstance(props, dict) and props:
-        return set(props.keys()) | searchable
-    if searchable:
-        return searchable
-    return None
+    if isinstance(props, dict):
+        searchable.update(props)
+    if not searchable:
+        return None
+    return {field for field in searchable if field_readable(col, field)}
 
 
 class RecordService:
@@ -236,6 +249,8 @@ class RecordService:
         )
         if rec is None:
             raise NotFoundError("Record not found")
+        if isinstance(rec.get("data"), dict):
+            rec["data"] = redact_data(col, rec["data"])
         return rec
 
     def update_record(
@@ -352,13 +367,14 @@ class RecordService:
         fields: list[str] | None = None,
         limit: int | None = None,
         cursor: str | None = None,
+        max_result_bytes: int | None = None,
     ) -> dict[str, Any]:
         col = self._collections.get_collection(
             actor, collection_id, required_scope=Scope.RECORDS_READ
         )
         ws_id = col["workspace_id"]
         proj_id = col["project_id"]
-        allowed = _allowed_fields_for_collection(col)
+        allowed = filterable_fields_for_collection(col)
 
         page_size = min(
             limit or self._settings.default_query_page_size,
@@ -409,7 +425,10 @@ class RecordService:
             raise QueryNotIndexedError(
                 plan.refusal_reason or "Query is not backed by an approved source index"
             )
-        projection = compile_projection(fields, allowed_fields=allowed)
+        for field in fields or ():
+            checked_path(col, field)
+        projection = compile_projection(fields)
+        compact = actor.is_mcp and not fields
         sig = query_signature(ws_id, collection_id, filter_ast, mongo_sort_field, sort_dir_str)
 
         cursor_filter = None
@@ -432,6 +451,8 @@ class RecordService:
             limit=page_size + 1,
             cursor_filter=cursor_filter,
             projection=projection,
+            compact=compact,
+            max_result_bytes=max_result_bytes,
             max_time_ms=min(
                 self._settings.max_query_time_ms,
                 self._settings.structured_search_max_time_ms,
@@ -452,13 +473,27 @@ class RecordService:
             elif sort_field_public == "version":
                 sort_val = last.get(sort_field_public)
             else:
-                sort_val = last.get("data", {}).get(sort_field_public)
+                sort_val = last.get(
+                    "_dc_cursor_value", value_at(last.get("data", {}), sort_field_public)
+                )
             next_cursor = encode_cursor(
                 secret=self._settings.jwt_secret_key,
                 sig=sig,
                 sort_value=sort_val,
                 last_id=last["id"],
             )
+
+        for row in page_rows:
+            row.pop("_dc_cursor_value", None)
+            data = redact_data(col, row.get("data", {}))
+            if compact:
+                omissions = [
+                    field for field in row.pop("omitted_fields", []) if field_readable(col, field)
+                ]
+                if omissions:
+                    row["omitted_fields"] = omissions
+            if "data" in row:
+                row["data"] = data
 
         return {
             "items": page_rows,
@@ -566,7 +601,7 @@ class RecordService:
         col = self._collections.get_collection(
             actor, collection_id, required_scope=Scope.RECORDS_READ
         )
-        allowed = _allowed_fields_for_collection(col)
+        allowed = filterable_fields_for_collection(col)
         mongo_filter = compile_filter(filter_ast, allowed_fields=allowed)
         return self._records.count(
             workspace_id=col["workspace_id"],

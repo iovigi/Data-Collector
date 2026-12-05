@@ -27,7 +27,7 @@ from data_collector.infrastructure.ssrf import post_webhook_safe, validate_outbo
 from data_collector.services.audit_service import AuditService
 from data_collector.services.collection_service import CollectionService
 from data_collector.services.query_dsl import compile_filter
-from data_collector.services.record_service import RecordService, _allowed_fields_for_collection
+from data_collector.services.record_service import RecordService, filterable_fields_for_collection
 
 ALLOWED_WEBHOOK_EVENTS = frozenset(
     {
@@ -70,7 +70,7 @@ class SavedQueryService:
         col = self._collections.get_collection(
             actor, collection_id, required_scope=Scope.COLLECTION_MANAGE
         )
-        allowed = _allowed_fields_for_collection(col)
+        allowed = filterable_fields_for_collection(col)
         compile_filter(filter_ast, allowed_fields=allowed)
         now = utc_now()
         doc = {
@@ -114,7 +114,8 @@ class SavedQueryService:
         return [s for d in docs if (s := serialize_doc(d)) is not None]
 
     def run(
-        self, actor: Actor, saved_query_id: str, *, cursor: str | None = None
+        self, actor: Actor, saved_query_id: str, *, cursor: str | None = None,
+        max_result_bytes: int | None = None,
     ) -> dict[str, Any]:
         sq = serialize_doc(
             self._col.find_one({"_id": to_object_id(saved_query_id, "saved_query_id")})
@@ -129,6 +130,7 @@ class SavedQueryService:
             fields=sq.get("fields"),
             limit=sq.get("limit", 25),
             cursor=cursor,
+            max_result_bytes=max_result_bytes,
         )
 
 
