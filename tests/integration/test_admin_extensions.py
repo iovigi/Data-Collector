@@ -297,3 +297,86 @@ def test_dashboard_job_activity_groups_current_states_by_creation_day(s1_ctx, mo
         "completed": 1,
         "cancelled": 0,
     }
+
+
+def test_dashboard_records_are_independent_and_keep_last_snapshot(s1_ctx, monkeypatch):
+    from pymongo.errors import ExecutionTimeout
+
+    client, h_owner, _, h_outsider, _, _ = s1_ctx
+    wid = client.post(
+        "/api/v1/workspaces", json={"slug": "record-cache", "name": "Records"}, headers=h_owner
+    ).get_json()["id"]
+    route = f"/api/v1/workspaces/{wid}/dashboard"
+    db = client.application.extensions["container"].mongo.db
+    now = datetime.now(UTC)
+    monkeypatch.setattr("data_collector.services.dashboard_cache.utc_now", lambda: now)
+    db.records.insert_many(
+        [
+            {"workspace_id": wid, "deleted_at": None},
+            {"workspace_id": wid, "deleted_at": now},
+            {"workspace_id": "another-workspace", "deleted_at": None},
+        ]
+    )
+    count_documents = type(db.records).count_documents
+    calls = []
+
+    def count(collection, *args, **kwargs):
+        if collection.name == "records":
+            calls.append(args[0])
+            if len(calls) > 1:
+                raise ExecutionTimeout("count timed out")
+        return count_documents(collection, *args, **kwargs)
+
+    monkeypatch.setattr(type(db.records), "count_documents", count)
+
+    assert client.get(f"{route}/activity", headers=h_owner).get_json()["counts"]["projects"] == 0
+    assert not calls
+    assert client.get(f"{route}/records", headers=h_owner).get_json()["records_active"] == 1
+    assert client.get(f"{route}/records", headers=h_owner).get_json()["status"] == "ready"
+    assert client.get(f"{route}/records", headers=h_outsider).status_code == 404
+    assert len(calls) == 1
+
+    now += timedelta(minutes=5)
+    stale = client.get(f"{route}/records", headers=h_owner).get_json()
+    assert stale["status"] == "stale"
+    assert stale["records_active"] == 1
+    assert stale["as_of"] == (now - timedelta(minutes=5)).isoformat()
+    assert client.get(f"{route}/records", headers=h_owner).get_json() == stale
+    assert len(calls) == 2
+
+
+def test_dashboard_traffic_is_workspace_scoped_and_excludes_polling(s1_ctx, monkeypatch):
+    client, h_owner, _, h_outsider, _, _ = s1_ctx
+    now = 1_800_000_001.0
+    monkeypatch.setattr("data_collector.infrastructure.workspace_traffic.time", lambda: now)
+    workspace_ids = [
+        client.post(
+            "/api/v1/workspaces", json={"slug": slug, "name": slug}, headers=h_owner
+        ).get_json()["id"]
+        for slug in ("traffic-one", "traffic-two")
+    ]
+    first, second = [f"/api/v1/workspaces/{wid}" for wid in workspace_ids]
+    response = client.post(
+        f"{first}/projects", json={"slug": "proj-one", "name": "Project"}, headers=h_owner
+    )
+    assert response.status_code == 201
+    project = f"/api/v1/projects/{response.get_json()['id']}"
+    assert client.get(project, headers=h_owner).status_code == 200
+    assert client.get(f"{second}/projects", headers=h_owner).status_code == 200
+    route = f"{first}/dashboard/traffic"
+    assert client.get(route, headers=h_outsider).status_code == 404
+    assert client.get(f"{first}/dashboard/activity", headers=h_owner).status_code == 200
+    assert client.get(route, headers=h_owner).get_json()["active_clients"] == 1
+
+    now += 10
+    snapshot = client.get(route, headers=h_owner).get_json()
+    assert snapshot["bucket_seconds"] == 10
+    assert len(snapshot["series"]) == 30
+    assert snapshot["series"][-1]["reads"] == 1
+    assert snapshot["series"][-1]["writes"] == 1
+    assert client.get(f"{second}/dashboard/traffic", headers=h_owner).get_json()["series"][-1][
+        "writes"
+    ] == 0
+
+    now += 50
+    assert client.get(route, headers=h_owner).get_json()["active_clients"] == 0

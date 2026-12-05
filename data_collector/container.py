@@ -40,6 +40,7 @@ from data_collector.services.collection_count_service import CollectionCountServ
 from data_collector.services.collection_deletion_service import CollectionDeletionService
 from data_collector.services.collection_service import CollectionService
 from data_collector.services.collection_source_service import CollectionSourceService
+from data_collector.services.dashboard_cache import DashboardCache
 from data_collector.services.data_source_service import DataSourceService
 from data_collector.services.export_service import ExportService
 from data_collector.services.fulltext_search_service import FulltextSearchService
@@ -209,6 +210,7 @@ def build_container(
         audit=audit_service,
     )
     usage_analytics = UsageAnalyticsService(db=db, workspaces=workspaces)
+    auxiliary_cache = AuxiliaryCache(redis_mgr.client)
     admin_ext = AdminExtensionService(
         db=db,
         users=users,
@@ -217,6 +219,7 @@ def build_container(
         collections=collections,
         collection_service=collection_service,
         audit=audit_service,
+        dashboard_cache=DashboardCache(auxiliary_cache, db.name),
         allow_localhost_dev=(cfg.app_env != "production"),
     )
 
@@ -229,7 +232,6 @@ def build_container(
         oauth=oauth_service,
         audit=audit_service,
     )
-    auxiliary_cache = AuxiliaryCache(redis_mgr.client)
     search_source_db = db
     if cfg.search_source_mongodb_uri.strip() and mongo_client is None:
         ro_client: MongoClient[Any] = MongoClient(

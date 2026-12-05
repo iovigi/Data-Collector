@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 from flask.typing import ResponseReturnValue
 
 from data_collector.api.middleware import get_container, get_current_actor, require_auth
-from data_collector.domain.exceptions import BadRequestError
+from data_collector.domain.exceptions import BadRequestError, ServiceUnavailableError
+from data_collector.infrastructure.workspace_traffic import WorkspaceTraffic
 
 admin_ext_bp = Blueprint("admin_ext_v1", __name__)
 
@@ -28,6 +29,29 @@ def workspace_capabilities(wid: str) -> ResponseReturnValue:
 @require_auth(is_mutation=False)
 def workspace_dashboard_summary(wid: str) -> ResponseReturnValue:
     return jsonify(get_container().admin_ext.dashboard_summary(get_current_actor(), wid)), 200
+
+
+@admin_ext_bp.get("/workspaces/<wid>/dashboard/activity")
+@require_auth(is_mutation=False)
+def workspace_dashboard_activity(wid: str) -> ResponseReturnValue:
+    return jsonify(get_container().admin_ext.dashboard_activity(get_current_actor(), wid)), 200
+
+
+@admin_ext_bp.get("/workspaces/<wid>/dashboard/records")
+@require_auth(is_mutation=False)
+def workspace_dashboard_records(wid: str) -> ResponseReturnValue:
+    return jsonify(get_container().admin_ext.dashboard_records(get_current_actor(), wid)), 200
+
+
+@admin_ext_bp.get("/workspaces/<wid>/dashboard/traffic")
+@require_auth(is_mutation=False)
+def workspace_dashboard_traffic(wid: str) -> ResponseReturnValue:
+    get_container().admin_ext.dashboard_scope(get_current_actor(), wid)
+    traffic: WorkspaceTraffic = current_app.extensions["workspace_traffic"]
+    snapshot = traffic.snapshot(wid)
+    if snapshot is None:
+        raise ServiceUnavailableError("Traffic metrics are temporarily unavailable", retry_after=10)
+    return jsonify(snapshot), 200
 
 
 @admin_ext_bp.get("/workspaces/<wid>/members")

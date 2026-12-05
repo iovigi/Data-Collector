@@ -58,6 +58,10 @@ class MongoManager:
             [("project_id", ASCENDING), ("slug", ASCENDING)],
             unique=True,
         )
+        db.projects.create_index([("workspace_id", ASCENDING), ("_id", ASCENDING)])
+        db.collections.create_index([("workspace_id", ASCENDING)])
+        db.records.create_index([("workspace_id", ASCENDING), ("deleted_at", ASCENDING)])
+        db.jobs.create_index([("workspace_id", ASCENDING), ("_id", DESCENDING)])
         db.api_keys.create_index([("prefix", ASCENDING)], unique=True)
         db.api_keys.create_index([("workspace_id", ASCENDING), ("principal_id", ASCENDING)])
         db.records.create_index(

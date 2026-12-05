@@ -219,19 +219,34 @@ export interface DashboardJobDay {
   cancelled: number;
 }
 
-export interface DashboardSummary {
-  workspace_id: string;
-  counts: {
-    records_active: number;
+interface DashboardSnapshot {
+  status: "ready" | "stale" | "pending" | "unavailable";
+  as_of: string | null;
+}
+
+export interface DashboardActivity extends DashboardSnapshot {
+  counts?: {
     projects: number;
     collections: number;
     jobs_completed: number;
     jobs_failed: number;
     audit_events: number | null;
   };
-  recent_projects: Project[];
-  recent_jobs: JobItem[];
-  job_activity: DashboardJobDay[] | null;
+  recent_projects?: Project[];
+  recent_jobs?: JobItem[];
+  job_activity?: DashboardJobDay[] | null;
+}
+
+export interface DashboardRecords extends DashboardSnapshot {
+  records_active?: number;
+}
+
+export interface DashboardTraffic {
+  as_of: string;
+  bucket_seconds: number;
+  active_window_seconds: number;
+  active_clients: number;
+  series: { start: string; reads: number; writes: number }[];
 }
 
 export interface PrepareDeleteCollectionResponse {

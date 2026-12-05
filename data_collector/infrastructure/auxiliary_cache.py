@@ -90,7 +90,9 @@ class AuxiliaryCache:
         except Exception:
             return
 
-    def acquire_lock(self, key: str, ttl_seconds: int = 15) -> str | None:
+    def acquire_lock(
+        self, key: str, ttl_seconds: int = 15, *, raise_on_error: bool = False
+    ) -> str | None:
         if self._client is None:
             return secrets.token_hex(8)
         token = secrets.token_hex(16)
@@ -98,6 +100,8 @@ class AuxiliaryCache:
             acquired = self._client.set(key, token, nx=True, ex=max(1, ttl_seconds))
             return token if acquired else None
         except Exception:
+            if raise_on_error:
+                raise
             return None
 
     def release_lock(self, key: str, token: str) -> None:

@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Any
 
 from bson import ObjectId
-from pymongo import DESCENDING, ReturnDocument
+from pymongo import ASCENDING, DESCENDING, ReturnDocument
 from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError
 
@@ -136,8 +136,11 @@ class ProjectRepository:
     def get_by_id(self, project_id: str) -> dict[str, Any] | None:
         return serialize_doc(self._col.find_one({"_id": to_object_id(project_id, "project_id")}))
 
-    def list_by_workspace(self, workspace_id: str, limit: int = 50) -> list[dict[str, Any]]:
-        docs = list(self._col.find({"workspace_id": workspace_id}).sort("_id", 1).limit(limit))
+    def list_by_workspace(
+        self, workspace_id: str, limit: int = 50, *, newest_first: bool = False
+    ) -> list[dict[str, Any]]:
+        order = DESCENDING if newest_first else ASCENDING
+        docs = self._col.find({"workspace_id": workspace_id}).sort("_id", order).limit(limit)
         return [s for d in docs if (s := serialize_doc(d)) is not None]
 
 

@@ -21,7 +21,11 @@ All existing `/api/v1/*` endpoints are preserved. The following extensions were 
 - `GET /api/v1/collections/{cid}/records/trash?limit=&cursor=`
 - `GET/PATCH/DELETE /api/v1/saved-queries/{sqid}`
 - `GET/PATCH/DELETE /api/v1/workspaces/{wid}/webhooks/{hookId}`, `POST .../rotate-secret`, `GET .../deliveries`
-- `GET /api/v1/workspaces/{wid}/dashboard/summary`
+- `GET /api/v1/workspaces/{wid}/dashboard/summary` returns the combined legacy response.
+- `GET /api/v1/workspaces/{wid}/dashboard/activity` returns workspace counts, recent projects and jobs, and a 30-day breakdown of job states. Its Redis snapshot refreshes on demand after 60 seconds.
+- `GET /api/v1/workspaces/{wid}/dashboard/records` returns the separate active managed-record count. Its snapshot refreshes on demand after five minutes. Run the existing `data-collector ensure-indexes` command when upgrading to add the dashboard indexes.
+- Activity and record snapshots include `as_of` and `status` (`ready`, `stale`, `pending`, or `unavailable`). A cold request without a snapshot may return only the status and a null timestamp.
+- `GET /api/v1/workspaces/{wid}/dashboard/traffic` returns 30 completed ten-second buckets of successful REST requests authorized in the workspace. It also returns the number of distinct users and API keys that made such a request in the past 60 seconds. Dashboard polling is excluded. These counters describe REST activity and have no historical backfill.
   - `job_activity` contains daily job creation counts for the last 30 UTC days, including today. Entries are ordered from oldest to newest and count each job under its current status. The field is `null` without `jobs:read`.
 
 ## Collection deletion (two-step, hard delete)

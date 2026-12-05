@@ -17,7 +17,8 @@ _PATTERNS = [
     r"openapi\.json",
     r"workspaces",
     rf"workspaces/{_ID}",
-    rf"workspaces/{_ID}/(archive|restore|capabilities|dashboard/summary|members|invitations"
+    rf"workspaces/{_ID}/dashboard/(?:summary|activity|records|traffic)",
+    rf"workspaces/{_ID}/(archive|restore|capabilities|members|invitations"
     r"|transfer-ownership|projects|jobs|audit|webhooks|usage)",
     rf"workspaces/{_ID}/mcp/(connection-info|connection-check|tokens|grants)",
     rf"workspaces/{_ID}/mcp/(tokens|grants)/{_ID}/revoke",

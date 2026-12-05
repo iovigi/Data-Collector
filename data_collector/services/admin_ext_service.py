@@ -14,6 +14,7 @@ from data_collector.domain.exceptions import (
     AuthorizationError,
     ConflictError,
     NotFoundError,
+    ServiceUnavailableError,
     ValidationError,
 )
 from data_collector.domain.identities import Actor, Scope
@@ -33,6 +34,7 @@ from data_collector.infrastructure.repositories.tenant_repo import (
 from data_collector.infrastructure.ssrf import validate_outbound_url
 from data_collector.services.audit_service import AuditService
 from data_collector.services.collection_service import CollectionService
+from data_collector.services.dashboard_cache import DashboardCache
 from data_collector.services.m11_service import ALLOWED_WEBHOOK_EVENTS
 from data_collector.services.query_dsl import compile_filter
 from data_collector.services.record_service import _allowed_fields_for_collection
@@ -51,6 +53,7 @@ class AdminExtensionService:
         collections: CollectionRepository,
         collection_service: CollectionService,
         audit: AuditService,
+        dashboard_cache: DashboardCache,
         allow_localhost_dev: bool = False,
     ) -> None:
         self._db = db
@@ -60,6 +63,7 @@ class AdminExtensionService:
         self._collections = collections
         self._collection_service = collection_service
         self._audit = audit
+        self._dashboard_cache = dashboard_cache
         self._allow_localhost_dev = allow_localhost_dev
 
     # ── Capabilities ──────────────────────────────────────────────────────────
@@ -675,40 +679,85 @@ class AdminExtensionService:
             days[key["day"]][key["state"]] = bucket["count"]
         return [{"date": date, **counts} for date, counts in days.items()]
 
-    # ── Dashboard Summary ─────────────────────────────────────────────────────
-    def dashboard_summary(self, actor: Actor, workspace_id: str) -> dict[str, Any]:
+    def dashboard_scope(self, actor: Actor, workspace_id: str) -> frozenset[Scope]:
         role_str = self._workspaces.get_membership_role(workspace_id, actor.principal_id)
         role = require_workspace_membership(actor, workspace_id, role_str, Scope.WORKSPACE_READ)
-        scopes = effective_scopes(actor, role)
-        projects = self._projects.list_by_workspace(workspace_id, limit=5)
-        recent_jobs = (
-            self.list_workspace_jobs(actor, workspace_id, limit=5)["items"]
-            if Scope.JOBS_READ in scopes
-            else []
+        return effective_scopes(actor, role)
+
+    def dashboard_activity(self, actor: Actor, workspace_id: str) -> dict[str, Any]:
+        return self._dashboard_activity(workspace_id, self.dashboard_scope(actor, workspace_id))
+
+    def _dashboard_activity(
+        self, workspace_id: str, scopes: frozenset[Scope]
+    ) -> dict[str, Any]:
+        can_read_jobs = Scope.JOBS_READ in scopes
+        can_read_audit = Scope.AUDIT_READ in scopes
+        workspace = {"workspace_id": workspace_id}
+
+        def load() -> dict[str, Any]:
+            recent_projects = self._projects.list_by_workspace(
+                workspace_id, limit=5, newest_first=True
+            )
+            recent_jobs = []
+            if can_read_jobs:
+                docs = self._db.jobs.find(workspace).sort("_id", DESCENDING).limit(5)
+                recent_jobs = [s for d in docs if (s := serialize_doc(d)) is not None]
+            return {
+                "counts": {
+                    "projects": self._db.projects.count_documents(workspace),
+                    "collections": self._db.collections.count_documents(workspace),
+                    "jobs_completed": self._db.jobs.count_documents(
+                        {**workspace, "state": "completed"}
+                    ),
+                    "jobs_failed": self._db.jobs.count_documents({**workspace, "state": "failed"}),
+                    "audit_events": (
+                        self._db.audit_events.count_documents({"tenant": workspace_id})
+                        if can_read_audit else None
+                    ),
+                },
+                "recent_projects": recent_projects,
+                "recent_jobs": recent_jobs,
+                "job_activity": (
+                    self._dashboard_job_activity(workspace_id) if can_read_jobs else None
+                ),
+            }
+
+        return self._dashboard_cache.get(
+            workspace_id=workspace_id,
+            section=f"activity:{int(can_read_jobs)}:{int(can_read_audit)}",
+            max_age=60,
+            load=load,
         )
+
+    def dashboard_records(self, actor: Actor, workspace_id: str) -> dict[str, Any]:
+        self.dashboard_scope(actor, workspace_id)
+        return self._dashboard_records(workspace_id)
+
+    def _dashboard_records(self, workspace_id: str) -> dict[str, Any]:
+        return self._dashboard_cache.get(
+            workspace_id=workspace_id,
+            section="records",
+            max_age=300,
+            shared_refresh=True,
+            load=lambda: {
+                "records_active": self._db.records.count_documents(
+                    {"workspace_id": workspace_id, "deleted_at": None}, maxTimeMS=2000
+                )
+            },
+        )
+
+    def dashboard_summary(self, actor: Actor, workspace_id: str) -> dict[str, Any]:
+        scopes = self.dashboard_scope(actor, workspace_id)
+        activity = self._dashboard_activity(workspace_id, scopes)
+        records = self._dashboard_records(workspace_id)
+        if "counts" not in activity or "records_active" not in records:
+            raise ServiceUnavailableError(
+                "Dashboard summary is temporarily unavailable", retry_after=10
+            )
         return {
             "workspace_id": workspace_id,
-            "counts": {
-                "records_active": self._db.records.count_documents(
-                    {"workspace_id": workspace_id, "deleted_at": None}
-                ),
-                "projects": self._db.projects.count_documents({"workspace_id": workspace_id}),
-                "collections": self._db.collections.count_documents({"workspace_id": workspace_id}),
-                "jobs_completed": self._db.jobs.count_documents(
-                    {"workspace_id": workspace_id, "state": "completed"}
-                ),
-                "jobs_failed": self._db.jobs.count_documents(
-                    {"workspace_id": workspace_id, "state": "failed"}
-                ),
-                "audit_events": (
-                    self._db.audit_events.count_documents({"tenant": workspace_id})
-                    if Scope.AUDIT_READ in scopes
-                    else None
-                ),
-            },
-            "recent_projects": projects,
-            "recent_jobs": recent_jobs,
-            "job_activity": (
-                self._dashboard_job_activity(workspace_id) if Scope.JOBS_READ in scopes else None
-            ),
+            "counts": {**activity["counts"], "records_active": records["records_active"]},
+            "recent_projects": activity["recent_projects"],
+            "recent_jobs": activity["recent_jobs"],
+            "job_activity": activity["job_activity"],
         }

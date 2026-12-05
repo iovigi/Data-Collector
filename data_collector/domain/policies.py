@@ -5,8 +5,15 @@ Used identically by Flask REST routes, background workers, and MCP tools.
 
 from __future__ import annotations
 
+from contextvars import ContextVar
+
 from data_collector.domain.exceptions import AuthorizationError, NotFoundError
 from data_collector.domain.identities import ROLE_SCOPES, Actor, Role, Scope
+
+# Populated by the API request scope so telemetry can reuse existing authorization lookups.
+authorized_workspaces: ContextVar[set[str] | None] = ContextVar(
+    "authorized_workspaces", default=None
+)
 
 
 def parse_role(raw_role: str) -> Role:
@@ -60,6 +67,9 @@ def require_workspace_membership(
     scopes = effective_scopes(actor, role)
     if required_scope not in scopes:
         raise AuthorizationError(f"Missing required scope: {required_scope.value}")
+    workspaces = authorized_workspaces.get()
+    if workspaces is not None:
+        workspaces.add(workspace_id)
     return role
 
 
