@@ -110,7 +110,8 @@ async def mcp_session(base: str, token: str, probe_col: str) -> tuple[list[str],
     ):
         await session.initialize()
         tools = [t.name for t in (await session.list_tools()).tools]
-        ws = json.loads((await session.call_tool("dc_list_workspaces", {})).content[0].text)
+        # Each verifier run adds a workspace (listed oldest first): ask for the largest page.
+        ws = json.loads((await session.call_tool("dc_list_workspaces", {"limit": 100})).content[0].text)
         probe = json.loads((await session.call_tool("dc_search_records",
                                                     {"collection_id": probe_col})).content[0].text)
         return tools, ws, probe
