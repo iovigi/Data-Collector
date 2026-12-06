@@ -500,6 +500,9 @@ def test_polling_worker_never_blocks_server_side_and_stops_promptly():
         def blmove(self, *a, **k):
             raise AssertionError("worker must not use BLMOVE")
 
+        def pubsub(self, *a, **k):  # a per-pass command channel thread logs closed-socket errors
+            raise AssertionError("worker must not open a pub/sub command channel")
+
     r = NoBlockingRedis()
     q = Queue(QUEUE_NAME, connection=r)
     jobs = [q.enqueue("time.sleep", 0) for _ in range(3)]

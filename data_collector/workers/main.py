@@ -83,6 +83,10 @@ POLL_INTERVAL_SECONDS = 1.0
 REGISTRY_MAINTENANCE_SECONDS = 600
 
 
+def _no_command_channel() -> None:
+    return None
+
+
 def run_polling(redis_client: Any, stop: threading.Event, *, windows: bool | None = None) -> None:
     """Consume the queue with non-blocking dequeues only (RQ burst mode in a loop).
 
@@ -97,6 +101,11 @@ def run_polling(redis_client: Any, stop: threading.Event, *, windows: bool | Non
     last_maintenance = 0.0
     while not stop.is_set():
         worker = build_worker(redis_client, windows=windows)
+        # Each pass would otherwise SUBSCRIBE a pub/sub thread for RQ's remote commands
+        # (`rq shutdown`/kill-horse, unused here) and tear it down a second later; the thread
+        # often reads its just-closed socket and logs "I/O operation on closed file".
+        worker.subscribe = _no_command_channel  # type: ignore[method-assign]
+        worker.unsubscribe = _no_command_channel  # type: ignore[method-assign]
         if time.time() - last_maintenance < REGISTRY_MAINTENANCE_SECONDS:
             # Registry cleanup only every 10 minutes.
             worker.last_cleaned_at = now()  # type: ignore[assignment]
