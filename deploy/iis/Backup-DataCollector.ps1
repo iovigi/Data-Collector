@@ -39,8 +39,12 @@ try {
     }
     Copy-Item (Join-Path $DataRoot 'secrets\datacollector.env') (Join-Path $dst "secrets-$ts.env")
 
-    $cutoff = (Get-Date).AddDays(-$RetentionDays)
-    Get-ChildItem $dst -File | Where-Object { $_.Name -match '^(db|artifacts|secrets)-' -and $_.LastWriteTime -lt $cutoff } | Remove-Item -Force
+    # Age comes from the timestamp in the name: Copy-Item keeps the source's LastWriteTime,
+    # so a fresh secrets-<ts>.env copy can look weeks old.
+    $cutoff = (Get-Date).AddDays(-$RetentionDays).ToString('yyyyMMdd-HHmmss')
+    Get-ChildItem $dst -File |
+        Where-Object { $_.Name -match '^(db|artifacts|secrets)-(\d{8}-\d{6})\.' -and $Matches[2] -lt $cutoff } |
+        Remove-Item -Force
     Log "OK db=$([math]::Round((Get-Item $db).Length/1KB))KB"
 } catch {
     Log "FAILED $($_.Exception.Message)"
