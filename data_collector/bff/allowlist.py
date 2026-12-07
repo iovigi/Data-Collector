@@ -25,7 +25,7 @@ _PATTERNS = [
     rf"workspaces/{_ID}/(?:data-sources|pipelines)",
     rf"workspaces/{_ID}/pipelines/{_ID}/runs",
     rf"workspaces/{_ID}/data-sources/[a-z0-9][a-z0-9_-]{{0,62}}/schema",
-    rf"workspaces/{_ID}/members/{_ID}",
+    rf"workspaces/{_ID}/members/(?:{_ID}|password-reset)",
     rf"workspaces/{_ID}/webhooks/{_ID}",
     rf"workspaces/{_ID}/webhooks/{_ID}/(rotate-secret|deliveries)",
     rf"invitations/{_ID}/(accept|revoke)",

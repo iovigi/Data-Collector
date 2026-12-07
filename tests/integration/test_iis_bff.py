@@ -154,6 +154,111 @@ def test_invitation_link_creates_account_and_session_without_resetting_existing_
     assert _login(app.test_client(), email="bob@example.com").status_code == 200
 
 
+
+def test_duplicate_invitations_share_acceptance_and_keep_revocations(bff):
+    app, _, _ = bff
+    owner = app.test_client()
+    assert _login(owner).status_code == 200
+    wid = owner.post(
+        "/api/backend/workspaces", headers=_unsafe_headers(owner),
+        json={"slug": "duplicate", "name": "Duplicate"},
+    ).get_json()["id"]
+    route = f"/api/backend/workspaces/{wid}/invitations"
+
+    def invite(role):
+        return owner.post(
+            route, headers=_unsafe_headers(owner),
+            json={"email": "bob@example.com", "role": role},
+        ).get_json()
+
+    viewer, admin, revoked = invite("viewer"), invite("admin"), invite("editor")
+    assert owner.post(
+        f"/api/backend/invitations/{revoked['id']}/revoke", headers=_unsafe_headers(owner),
+    ).status_code == 200
+
+    bob = app.test_client()
+    assert _login(bob, "bob@example.com").status_code == 200
+    accept = bob.post(
+        f"/api/backend/invitations/{viewer['id']}/accept", headers=_unsafe_headers(bob),
+        json={"token": viewer["invite_token"]},
+    )
+    assert accept.get_json()["role"] == "viewer"
+    result = owner.get(route).get_json()["items"]
+    assert {row["id"]: row["status"] for row in result} == {
+        viewer["id"]: "accepted", admin["id"]: "accepted", revoked["id"]: "revoked",
+    }
+    rejected = bob.post(
+        f"/api/backend/invitations/{admin['id']}/accept", headers=_unsafe_headers(bob),
+        json={"token": admin["invite_token"]},
+    )
+    assert rejected.status_code == 404
+    assert bob.get(f"/api/backend/workspaces/{wid}/capabilities").get_json()["role"] == "viewer"
+    assert owner.post(
+        f"/api/backend/invitations/{viewer['id']}/revoke", headers=_unsafe_headers(owner),
+    ).status_code == 409
+
+
+def test_password_reset_is_admin_scoped_expiring_single_use_and_blocks_old_refresh(bff):
+    from datetime import UTC, datetime, timedelta
+
+    app, container, _ = bff
+    admin_email = "deployment-admin@example.com"
+    container.auth_service.bootstrap_admin(admin_email, PASSWORD)
+    admin = app.test_client()
+    assert _login(admin, admin_email).status_code == 200
+    wid = admin.post(
+        "/api/backend/workspaces", headers=_unsafe_headers(admin),
+        json={"slug": "reset", "name": "Reset"},
+    ).get_json()["id"]
+    bob = container.users.find_by_email("bob@example.com")
+    container.workspaces.set_membership(wid, str(bob["_id"]), "viewer")
+    original_session = container.auth_service.login("bob@example.com", PASSWORD)
+    issue = f"/api/backend/workspaces/{wid}/members/password-reset"
+    recipient = app.test_client()
+    assert _login(recipient, "bob@example.com").status_code == 200
+    assert recipient.post(
+        issue, json={"email": "bob@example.com"}, headers=_unsafe_headers(recipient),
+    ).status_code == 403
+    assert admin.post(
+        issue, json={"email": "alice@example.com"}, headers=_unsafe_headers(admin),
+    ).status_code == 404
+
+    def issue_link():
+        issued = admin.post(
+            issue, json={"email": "bob@example.com"}, headers=_unsafe_headers(admin),
+        )
+        assert issued.status_code == 201
+        token = issued.get_json()
+        return {key: token[key] for key in ("account", "request", "proof")}
+
+    old_link, new_link = issue_link(), issue_link()
+    endpoint = "/api/auth/reset-password"
+    new_password = "UpdatedPassword123!"
+
+    def reset(data):
+        return app.test_client().post(
+            endpoint, json={**data, "password": new_password}, headers={"Origin": ORIGIN},
+        )
+
+    assert reset(old_link).status_code == 422
+    assert reset({**new_link, "proof": "x" * 43}).status_code == 422
+    container.mongo.db.users.update_one(
+        {"_id": bob["_id"]},
+        {"$set": {"password_reset.expires_at": datetime.now(UTC) - timedelta(seconds=1)}},
+    )
+    assert reset(new_link).status_code == 422
+    valid = issue_link()
+    assert reset(valid).status_code == 200
+    assert reset(valid).status_code == 422
+    assert _login(app.test_client(), "bob@example.com").status_code == 401
+    assert app.test_client().post(
+        "/api/auth/login", json={"email": "bob@example.com", "password": new_password},
+        headers={"Origin": ORIGIN},
+    ).status_code == 200
+    assert app.test_client().post(
+        "/api/v1/auth/refresh", json={"refresh_token": original_session["refresh_token"]},
+    ).status_code == 401
+
 def test_login_rejects_foreign_origin_and_bad_credentials(bff):
     app, _, _ = bff
     client = app.test_client()
@@ -374,6 +479,7 @@ def test_spa_routes_assets_and_no_fallback_for_api(bff):
         "/",
         "/login",
         "/invitations/accept",
+        "/reset-password",
         "/w/abc/overview",
         "/onboarding/create-workspace",
         "/developer/api",
@@ -384,6 +490,8 @@ def test_spa_routes_assets_and_no_fallback_for_api(bff):
         assert r.headers["Cache-Control"] == "no-store"
         assert "default-src 'self'" in r.headers["Content-Security-Policy"]
         assert "frame-ancestors 'none'" in r.headers["Content-Security-Policy"]
+
+    assert client.get("/reset-password").headers["Referrer-Policy"] == "no-referrer"
 
     a = client.get("/assets/index-abc123.js")
     assert a.status_code == 200

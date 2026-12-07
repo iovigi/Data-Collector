@@ -19,6 +19,13 @@ import {
   SkeletonTable,
 } from "@/components/ui/primitives";
 
+interface PasswordResetLink {
+  account: string;
+  request: string;
+  proof: string;
+  expires_at: string;
+}
+
 export default function MembersPage() {
   const { workspaceId: wid } = useParams<{ workspaceId: string }>();
   const queryClient = useQueryClient();
@@ -28,6 +35,8 @@ export default function MembersPage() {
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"admin" | "editor" | "viewer">("editor");
   const [createdInvite, setCreatedInvite] = useState<InvitationItem | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<InvitationItem | null>(null);
+  const [resetLink, setResetLink] = useState<{ url: string; email: string; expiresAt: string } | null>(null);
 
   const capsQuery = useQuery({
     queryKey: ["capabilities", wid],
@@ -42,8 +51,9 @@ export default function MembersPage() {
 
   const invitesQuery = useQuery({
     queryKey: ["invitations", wid],
-    queryFn: () => apiFetch<{ items: InvitationItem[] }>(`/workspaces/${wid}/invitations`),
+    queryFn: () => apiFetch<{ items: InvitationItem[]; can_reset_passwords?: boolean }>(`/workspaces/${wid}/invitations`),
     enabled: canManage,
+    refetchInterval: 15_000,
   });
 
   const inviteMutation = useMutation({
@@ -61,6 +71,34 @@ export default function MembersPage() {
     },
     onError: (err: Error) =>
       toast({ title: "Invite failed", description: err.message, variant: "error" }),
+  });
+
+  const revokeMutation = useMutation({
+    mutationFn: (id: string) => apiFetch(`/invitations/${id}/revoke`, { method: "POST" }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["invitations", wid] });
+      setRevokeTarget(null);
+      toast({ title: "Invitation revoked", variant: "success" });
+    },
+    onError: (err: Error) => {
+      void queryClient.invalidateQueries({ queryKey: ["invitations", wid] });
+      toast({ title: "Could not revoke invitation", description: err.message, variant: "error" });
+    },
+  });
+
+  const resetMutation = useMutation({
+    mutationFn: (email: string) =>
+      apiFetch<PasswordResetLink>(`/workspaces/${wid}/members/password-reset`, {
+        method: "POST", body: { email },
+      }),
+    onSuccess: (res, email) => {
+      const url = new URL("/reset-password", window.location.origin);
+      url.search = new URLSearchParams({ account: res.account, request: res.request }).toString();
+      url.hash = new URLSearchParams({ proof: res.proof }).toString();
+      setResetLink({ url: url.href, email, expiresAt: res.expires_at });
+    },
+    onError: (err: Error) =>
+      toast({ title: "Could not create reset link", description: err.message, variant: "error" }),
   });
 
   const roleMutation = useMutation({
@@ -150,14 +188,30 @@ export default function MembersPage() {
         <Card className="mt-6">
           <h2 className="mb-3 text-base font-semibold">Pending & Past Invitations</h2>
           <ul className="divide-y divide-[hsl(var(--border))] text-sm">
-            {invitesQuery.data.items.map((inv) => (
-              <li key={inv.id} className="flex items-center justify-between py-2">
-                <span>
-                  {inv.email} ({inv.role})
-                </span>
-                <Badge tone={inv.status === "pending" ? "primary" : "neutral"}>{inv.status}</Badge>
-              </li>
-            ))}
+            {invitesQuery.data.items.map((inv) => {
+              const member = membersQuery.data?.items.find(
+                (entry) => entry.email?.toLowerCase() === inv.email.toLowerCase(),
+              );
+              return (
+                <li key={inv.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <span>{inv.email} ({inv.role})</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone={inv.status === "pending" ? "primary" : "neutral"}>{inv.status}</Badge>
+                    {inv.status === "pending" && (
+                      <Button type="button" size="sm" variant="secondary" onClick={() => setRevokeTarget(inv)}>
+                        Revoke invitation
+                      </Button>
+                    )}
+                    {(member || inv.status === "accepted") && invitesQuery.data.can_reset_passwords && (
+                      <Button type="button" size="sm" variant="secondary" disabled={resetMutation.isPending}
+                        onClick={() => resetMutation.mutate(inv.email)}>
+                        Generate password reset link
+                      </Button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </Card>
       )}
@@ -221,6 +275,29 @@ export default function MembersPage() {
               <CopyButton text={invitationLink(createdInvite.id, createdInvite.invite_token)} label="Copy invitation link" />
               <CopyButton text={invitationCode(createdInvite.id, createdInvite.invite_token)} label="Copy invitation code" />
             </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={Boolean(revokeTarget)} onClose={() => setRevokeTarget(null)} title="Revoke invitation">
+        <p className="text-sm">Revoke the invitation for <strong>{revokeTarget?.email}</strong>?</p>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={() => setRevokeTarget(null)}>Cancel</Button>
+          <Button type="button" variant="danger" disabled={revokeMutation.isPending}
+            onClick={() => revokeTarget && revokeMutation.mutate(revokeTarget.id)}>
+            Revoke invitation
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal open={Boolean(resetLink)} onClose={() => setResetLink(null)} title="Password reset link">
+        {resetLink && (
+          <div className="space-y-4">
+            <p className="text-sm">
+              Share this one-time link with <strong>{resetLink.email}</strong>.
+              It expires at {new Date(resetLink.expiresAt).toLocaleTimeString()}.
+            </p>
+            <CopyButton text={resetLink.url} label="Copy password reset link" />
           </div>
         )}
       </Modal>

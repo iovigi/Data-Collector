@@ -15,7 +15,7 @@ import logging
 
 from flask import Blueprint, Flask, Response, current_app, jsonify, request
 from flask.typing import ResponseReturnValue
-from pydantic import Field
+from pydantic import BaseModel, Field
 from werkzeug.test import EnvironBuilder, run_wsgi_app
 
 from data_collector.api.errors import error_response
@@ -141,6 +141,13 @@ class InvitationSignupRequest(LoginRequest):
     token: str = Field(min_length=1, max_length=128)
 
 
+class ResetPasswordRequest(BaseModel):
+    account: str = Field(pattern=r"^[a-f0-9]{24}$")
+    request: str = Field(pattern=r"^[A-Za-z0-9_-]{16}$")
+    proof: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+    password: str = Field(min_length=12, max_length=256)
+
+
 def _signed_in_response(tokens: dict, actor: Actor, **extra: object) -> Response:
     store = _store()
     sid_name, _ = cookie_names()
@@ -194,6 +201,20 @@ def bff_accept_invitation() -> ResponseReturnValue:
     actor = container.auth_service.authenticate_bearer(tokens["access_token"])
     invitation = container.admin_ext.accept_invitation(actor, signup.invitation_id, signup.token)
     return _signed_in_response(tokens, actor, workspace_id=invitation["workspace_id"])
+
+
+@bff_bp.post("/api/auth/reset-password")
+def bff_reset_password() -> ResponseReturnValue:
+    if not _origin_ok():
+        return _forbidden("Untrusted request origin")
+    payload = ResetPasswordRequest.model_validate(request.get_json(silent=True))
+    get_container().auth_service.reset_password(
+        payload.account,
+        f"{payload.request}.{payload.proof}",
+        payload.password,
+        client_ip=request.remote_addr or "unknown",
+    )
+    return jsonify({"status": "password_reset"})
 
 
 @bff_bp.post("/api/auth/logout")
@@ -313,7 +334,10 @@ def bff_backend(subpath: str) -> ResponseReturnValue:
     if resp.status_code == 401 and retryable:
         resp.close()
         refreshed = store.refresh(
-            sid, container.auth_service, force=True, rejected_token=str(session["access_token"]),
+            sid,
+            container.auth_service,
+            force=True,
+            rejected_token=str(session["access_token"]),
         )
         if refreshed is None:
             return _unauthenticated("Session expired", clear=True)

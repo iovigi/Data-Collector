@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from bson import ObjectId
@@ -44,11 +44,58 @@ class UserRepository:
         doc["_id"] = res.inserted_id
         return serialize_doc(doc)  # type: ignore[return-value]
 
-    def update_password_hash(self, user_id: str, new_hash: str) -> None:
+    def update_password_hash(self, user_id: str, old_hash: str, new_hash: str) -> None:
         self._col.update_one(
-            {"_id": to_object_id(user_id, "user_id")},
+            {"_id": to_object_id(user_id, "user_id"), "password_hash": old_hash},
             {"$set": {"password_hash": new_hash, "updated_at": utc_now()}},
         )
+
+    def save_password_reset(
+        self,
+        user_id: str,
+        token_hash: str,
+        workspace_id: str,
+        expires_at: datetime,
+    ) -> bool:
+        result = self._col.update_one(
+            {"_id": to_object_id(user_id, "user_id"), "status": "active"},
+            {
+                "$set": {
+                    "password_reset": {
+                        "token_hash": token_hash,
+                        "workspace_id": workspace_id,
+                        "expires_at": expires_at,
+                    }
+                }
+            },
+        )
+        return result.matched_count == 1
+
+    def password_reset_workspace(self, user_id: str, token_hash: str) -> str | None:
+        user = self._col.find_one(
+            self._password_reset_filter(user_id, token_hash), {"password_reset": 1}
+        )
+        return str(user["password_reset"]["workspace_id"]) if user else None
+
+    def consume_password_reset(self, user_id: str, token_hash: str, new_hash: str) -> bool:
+        result = self._col.update_one(
+            self._password_reset_filter(user_id, token_hash),
+            {
+                "$set": {"password_hash": new_hash, "updated_at": utc_now()},
+                "$inc": {"password_version": 1},
+                "$unset": {"password_reset": ""},
+            },
+        )
+        return result.modified_count == 1
+
+    @staticmethod
+    def _password_reset_filter(user_id: str, token_hash: str) -> dict[str, Any]:
+        return {
+            "_id": to_object_id(user_id, "user_id"),
+            "status": "active",
+            "password_reset.token_hash": token_hash,
+            "password_reset.expires_at": {"$gt": utc_now()},
+        }
 
 
 class WorkspaceRepository:
@@ -112,6 +159,22 @@ class WorkspaceRepository:
             {"$set": {"role": role}, "$setOnInsert": {"created_at": utc_now()}},
             upsert=True,
         )
+
+    def join_by_invitation(self, workspace_id: str, principal_id: str, role: str) -> str:
+        # Keep the first granted role, including an existing owner's role.
+        query = {"workspace_id": workspace_id, "principal_id": principal_id}
+        try:
+            membership = self._members.find_one_and_update(
+                query,
+                {"$setOnInsert": {"role": role, "created_at": utc_now()}},
+                upsert=True,
+                return_document=ReturnDocument.AFTER,
+            )
+        except DuplicateKeyError:
+            membership = self._members.find_one(query)
+        if membership is None:
+            raise ConflictError("Workspace membership changed. Try again.")
+        return str(membership["role"])
 
 
 class ProjectRepository:
@@ -356,11 +419,20 @@ class RefreshTokenRepository:
     def __init__(self, db: Database[Any]) -> None:
         self._col = db.refresh_tokens
 
-    def store(self, token_hash: str, user_id: str, family_id: str, expires_at: Any) -> None:
+    def store(
+        self,
+        token_hash: str,
+        user_id: str,
+        family_id: str,
+        expires_at: Any,
+        *,
+        password_version: int = 0,
+    ) -> None:
         self._col.insert_one(
             {
                 "token_hash": token_hash,
                 "user_id": user_id,
+                "password_version": password_version,
                 "family_id": family_id,
                 "revoked_at": None,
                 "expires_at": expires_at,

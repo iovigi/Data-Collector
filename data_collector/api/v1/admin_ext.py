@@ -107,9 +107,24 @@ def create_invitation(wid: str) -> ResponseReturnValue:
 @admin_ext_bp.get("/workspaces/<wid>/invitations")
 @require_auth(is_mutation=False)
 def list_invitations(wid: str) -> ResponseReturnValue:
+    container = get_container()
+    actor = get_current_actor()
     return jsonify(
-        {"items": get_container().admin_ext.list_invitations(get_current_actor(), wid)}
+        {
+            "items": container.admin_ext.list_invitations(actor, wid),
+            "can_reset_passwords": container.auth_service.can_issue_password_reset(actor),
+        }
     ), 200
+
+
+@admin_ext_bp.post("/workspaces/<wid>/members/password-reset")
+@require_auth(is_mutation=True)
+def issue_member_password_reset(wid: str) -> ResponseReturnValue:
+    return jsonify(
+        get_container().auth_service.issue_password_reset(
+            get_current_actor(), wid, str(_json_body().get("email") or "")
+        )
+    ), 201
 
 
 @admin_ext_bp.post("/invitations/<iid>/accept")

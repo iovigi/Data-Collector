@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from flask import Flask, Response, abort, g, send_from_directory
+from flask import Flask, Response, abort, g, request, send_from_directory
 
 from data_collector.api.errors import error_response
 
@@ -24,7 +24,7 @@ CSP = (
 ASSET_MAX_AGE = 31_536_000
 
 _UI_PREFIXES = ("/onboarding/", "/w/", "/developer/")
-_UI_EXACT = frozenset({"/", "/login", "/invitations/accept"})
+_UI_EXACT = frozenset({"/", "/login", "/invitations/accept", "/reset-password"})
 
 
 def is_ui_route(path: str) -> bool:
@@ -42,7 +42,11 @@ def register_spa(app: Flask, dist_dir: str) -> None:
             )
         resp = send_from_directory(dist, "index.html", mimetype="text/html", max_age=0)
         resp.headers["Content-Security-Policy"] = CSP
-        resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        resp.headers["Referrer-Policy"] = (
+            "no-referrer"
+            if request.path == "/reset-password"
+            else "strict-origin-when-cross-origin"
+        )
         resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         return resp
 
@@ -65,6 +69,7 @@ def register_spa(app: Flask, dist_dir: str) -> None:
     @app.get("/")
     @app.get("/login")
     @app.get("/invitations/accept")
+    @app.get("/reset-password")
     def spa_root() -> Response:
         return _index()
 

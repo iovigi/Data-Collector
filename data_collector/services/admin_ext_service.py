@@ -258,11 +258,30 @@ class AdminExtensionService:
         docs = list(
             self._db.invitations.find({"workspace_id": workspace_id}).sort("created_at", DESCENDING)
         )
+        # Older accepted invitations can already have pending siblings on disk.
+        accepted_by_email: dict[str, datetime] = {}
+        for item in docs:
+            accepted = item.get("accepted_at")
+            email_key = str(item["email"])
+            if (
+                item.get("status") == "accepted"
+                and isinstance(accepted, datetime)
+                and (email_key not in accepted_by_email or accepted > accepted_by_email[email_key])
+            ):
+                accepted_by_email[email_key] = accepted
         out = []
         for d in docs:
             s = serialize_doc(d)
             if s:
                 s.pop("token_hash", None)
+                group_accepted = accepted_by_email.get(str(d["email"]))
+                if (
+                    d.get("status") == "pending"
+                    and group_accepted
+                    and d["created_at"] <= group_accepted
+                ):
+                    s["status"] = "accepted"
+                    s["accepted_at"] = group_accepted.replace(tzinfo=UTC).isoformat()
                 out.append(s)
         return out
 
@@ -279,6 +298,11 @@ class AdminExtensionService:
                 raise ValidationError("Invitation has expired")
         if not hmac.compare_digest(hash_token(token), str(inv.get("token_hash") or "")):
             raise AuthorizationError("Invalid invitation token")
+        if self._db.invitations.find_one({
+            "workspace_id": inv["workspace_id"], "email": inv["email"],
+            "status": "accepted", "accepted_at": {"$gte": inv["created_at"]},
+        }, {"_id": 1}):
+            raise ConflictError("An invitation for this workspace and email was already accepted")
         return dict(inv)
 
     def verify_invitation_email(self, invitation_id: str, token: str, email: str) -> None:
@@ -292,14 +316,20 @@ class AdminExtensionService:
         if user is None or str(user.get("email", "")).lower() != str(inv["email"]).lower():
             raise AuthorizationError("Invitation email does not match authenticated user")
 
+        accepted_at = utc_now()
+        status = {"status": "accepted", "accepted_at": accepted_at}
         consumed = self._db.invitations.find_one_and_update(
-            {"_id": inv["_id"], "status": "pending"},
-            {"$set": {"status": "accepted", "accepted_at": utc_now()}},
+            {"_id": inv["_id"], "status": "pending", "expires_at": {"$gt": accepted_at}},
+            {"$set": status},
         )
         if consumed is None:
-            raise ConflictError("Invitation already accepted")
+            raise ConflictError("Invitation is no longer available")
         ws_id = str(inv["workspace_id"])
-        self._workspaces.set_membership(ws_id, actor.principal_id, str(inv["role"]))
+        role = self._workspaces.join_by_invitation(ws_id, actor.principal_id, str(inv["role"]))
+        self._db.invitations.update_many(
+            {"workspace_id": ws_id, "email": inv["email"], "status": "pending"},
+            {"$set": status},
+        )
         self._audit.record(
             tenant=ws_id,
             actor_id=actor.principal_id,
@@ -307,7 +337,7 @@ class AdminExtensionService:
             target=f"invitation:{invitation_id}",
             decision="allow",
         )
-        return {"workspace_id": ws_id, "role": str(inv["role"]), "status": "accepted"}
+        return {"workspace_id": ws_id, "role": role, "status": "accepted"}
 
     def revoke_invitation(self, actor: Actor, invitation_id: str) -> dict[str, Any]:
         oid = to_object_id(invitation_id, "invitation_id")
@@ -318,9 +348,15 @@ class AdminExtensionService:
         role = self._workspaces.get_membership_role(ws_id, actor.principal_id)
         require_workspace_membership(actor, ws_id, role, Scope.WORKSPACE_MANAGE)
         doc = self._db.invitations.find_one_and_update(
-            {"_id": oid, "workspace_id": ws_id},
+            {"_id": oid, "workspace_id": ws_id, "status": "pending"},
             {"$set": {"status": "revoked"}},
             return_document=ReturnDocument.AFTER,
+        )
+        if doc is None:
+            raise ConflictError("Only pending invitations can be revoked")
+        self._audit.record(
+            tenant=ws_id, actor_id=actor.principal_id, action="invitation.revoke",
+            target=f"invitation:{invitation_id}", decision="allow",
         )
         s = serialize_doc(doc)
         if s:

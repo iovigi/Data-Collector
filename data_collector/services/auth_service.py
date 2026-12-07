@@ -12,6 +12,7 @@ import jwt
 from data_collector.config import Settings
 from data_collector.domain.exceptions import (
     AuthenticationError,
+    AuthorizationError,
     ConflictError,
     NotFoundError,
     ValidationError,
@@ -80,6 +81,83 @@ class AuthService:
         user = self._users.create(email, pw_hash)
         return {"id": user["id"], "email": user["email"]}
 
+    def can_issue_password_reset(self, actor: Actor) -> bool:
+        if (
+            actor.principal_type != PrincipalType.USER
+            or actor.workspace_id is not None
+            or actor.is_mcp
+            or actor.scopes is not None
+        ):
+            return False
+        user = self._users.find_by_id(actor.principal_id)
+        return bool(user and user.get("is_superadmin") is True and user.get("status") == "active")
+
+    def issue_password_reset(self, actor: Actor, workspace_id: str, email: str) -> dict[str, Any]:
+        role = self._workspaces.get_membership_role(workspace_id, actor.principal_id)
+        require_workspace_membership(actor, workspace_id, role, Scope.WORKSPACE_MANAGE)
+        if not self.can_issue_password_reset(actor):
+            raise AuthorizationError("Deployment administrator privileges required")
+        user = self._users.find_by_email(email)
+        if user is None:
+            raise NotFoundError("Workspace member not found")
+        user_id = str(user["_id"])
+        if not self._workspaces.get_membership_role(workspace_id, user_id):
+            raise NotFoundError("Workspace member not found")
+
+        request_id = secrets.token_urlsafe(12)
+        proof = secrets.token_urlsafe(32)
+        expires_at = datetime.now(UTC) + timedelta(minutes=30)
+        if not self._users.save_password_reset(
+            user_id,
+            hash_token(f"{request_id}.{proof}"),
+            workspace_id,
+            expires_at,
+        ):
+            raise NotFoundError("Active user account not found")
+        self._audit.record(
+            tenant=workspace_id,
+            actor_id=actor.principal_id,
+            action="password_reset.issue",
+            target=f"user:{user_id}",
+            decision="allow",
+        )
+        return {
+            "account": user_id,
+            "request": request_id,
+            "proof": proof,
+            "expires_at": expires_at.isoformat(),
+        }
+
+    def reset_password(
+        self,
+        user_id: str,
+        token: str,
+        password: str,
+        *,
+        client_ip: str,
+    ) -> None:
+        if self._rate_limiter is not None:
+            self._rate_limiter.check(
+                f"password-reset:{client_ip}",
+                self._settings.rate_limit_login_per_minute,
+                is_mutation=True,
+            )
+        if len(password) < 12:
+            raise ValidationError("Password must be at least 12 characters")
+        token_hash = hash_token(token)
+        workspace_id = self._users.password_reset_workspace(user_id, token_hash)
+        if not workspace_id or not self._workspaces.get_membership_role(workspace_id, user_id):
+            raise ValidationError("Password reset link is invalid, expired or already used")
+        if not self._users.consume_password_reset(user_id, token_hash, hash_password(password)):
+            raise ValidationError("Password reset link is invalid, expired or already used")
+        self._audit.record(
+            tenant=workspace_id,
+            actor_id=user_id,
+            action="password_reset.complete",
+            target=f"user:{user_id}",
+            decision="allow",
+        )
+
     def login(self, email: str, password: str, *, client_ip: str = "unknown") -> dict[str, Any]:
         """Authenticate local user with rate limiting and uniform 401 failure."""
         if self._rate_limiter is not None:
@@ -113,10 +191,16 @@ class AuthService:
 
         user_id = str(user["_id"])
         if needs_rehash:
-            self._users.update_password_hash(user_id, hash_password(password))
+            self._users.update_password_hash(
+                user_id, str(user["password_hash"]), hash_password(password)
+            )
 
         access_token = self._issue_access_token(user_id=user_id, email=str(user["email"]))
-        refresh_token = self._issue_refresh_token(user_id=user_id, family_id=secrets.token_hex(12))
+        refresh_token = self._issue_refresh_token(
+            user_id=user_id,
+            family_id=secrets.token_hex(12),
+            password_version=int(user.get("password_version", 0)),
+        )
 
         self._audit.record(
             tenant=None,
@@ -155,10 +239,15 @@ class AuthService:
         if user is None or user.get("status") != "active":
             raise AuthenticationError("Account unavailable")
 
+        password_version = int(user.get("password_version", 0))
+        if record.get("password_version", 0) != password_version:
+            raise AuthenticationError("Password changed. Sign in again.")
+
         new_access = self._issue_access_token(user_id=user_id, email=str(user["email"]))
         new_refresh = self._issue_refresh_token(
             user_id=user_id,
             family_id=str(record["family_id"]),
+            password_version=password_version,
         )
         return {
             "access_token": new_access,
@@ -358,8 +447,16 @@ class AuthService:
             payload["client_id"] = client_id
         return jwt.encode(payload, self._settings.jwt_secret_key, algorithm="HS256")
 
-    def _issue_refresh_token(self, *, user_id: str, family_id: str) -> str:
+    def _issue_refresh_token(
+        self, *, user_id: str, family_id: str, password_version: int = 0
+    ) -> str:
         raw = secrets.token_urlsafe(48)
         expires_at = datetime.now(UTC) + timedelta(seconds=self._settings.refresh_token_ttl_seconds)
-        self._refresh_tokens.store(hash_token(raw), user_id, family_id, expires_at)
+        self._refresh_tokens.store(
+            hash_token(raw),
+            user_id,
+            family_id,
+            expires_at,
+            password_version=password_version,
+        )
         return raw

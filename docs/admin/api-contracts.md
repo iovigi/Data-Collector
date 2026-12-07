@@ -15,6 +15,15 @@ All existing `/api/v1/*` endpoints are preserved. The following extensions were 
   The recipient opens `/invitations/accept` and enters the invited email address. A new user
   chooses a password. An existing user enters their current password. The browser endpoint
   `POST /api/auth/invitation` verifies the invitation and opens a session for the recipient.
+- Accepting an invitation closes other pending invitations for the same email in that workspace.
+  The user keeps the role granted by the accepted invitation or their existing membership.
+  `POST /api/v1/invitations/{invitationId}/revoke` revokes a pending invitation.
+- A deployment administrator who manages the workspace can generate a password reset for an
+  active member via `POST /api/v1/workspaces/{wid}/members/password-reset` with `email`.
+  The link returned by the admin UI expires after 30 minutes and only the latest link can be used.
+  The reset page reads lookup parameters from the query string and the secret proof from the URL
+  fragment. `POST /api/auth/reset-password` consumes the link. Previous refresh tokens can no
+  longer renew sessions, and existing access tokens expire on their normal schedule.
 - `POST /api/v1/invitations/{invitationId}/revoke` — revoke pending invitation.
 
 ## Lifecycle, Jobs, Audit, Trash & M11 Management

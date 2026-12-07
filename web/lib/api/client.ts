@@ -65,7 +65,7 @@ export async function apiFetch<T>(path: string, opts: RequestOptions = {}): Prom
 }
 
 export async function apiAuthPost<T>(
-  endpoint: "/api/auth/login" | "/api/auth/logout" | "/api/auth/refresh" | "/api/auth/invitation",
+  endpoint: "/api/auth/login" | "/api/auth/logout" | "/api/auth/refresh" | "/api/auth/invitation" | "/api/auth/reset-password",
   body?: unknown
 ): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
