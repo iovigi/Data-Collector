@@ -24,6 +24,7 @@ from data_collector.domain.policies import (
     require_workspace_membership,
 )
 from data_collector.infrastructure.crypto import hash_token
+from data_collector.infrastructure.job_queue import JOB_TIMEOUT_SECONDS
 from data_collector.infrastructure.repositories.base import serialize_doc, to_object_id
 from data_collector.infrastructure.repositories.tenant_repo import (
     CollectionRepository,
@@ -35,6 +36,7 @@ from data_collector.infrastructure.ssrf import validate_outbound_url
 from data_collector.services.audit_service import AuditService
 from data_collector.services.collection_service import CollectionService
 from data_collector.services.dashboard_cache import DashboardCache
+from data_collector.services.dashboard_record_counts import DashboardRecordCounts
 from data_collector.services.m11_service import ALLOWED_WEBHOOK_EVENTS
 from data_collector.services.query_dsl import compile_filter
 from data_collector.services.record_service import filterable_fields_for_collection
@@ -64,6 +66,7 @@ class AdminExtensionService:
         self._collection_service = collection_service
         self._audit = audit
         self._dashboard_cache = dashboard_cache
+        self._dashboard_records = DashboardRecordCounts(db)
         self._allow_localhost_dev = allow_localhost_dev
 
     # ── Capabilities ──────────────────────────────────────────────────────────
@@ -710,6 +713,7 @@ class AdminExtensionService:
                         {**workspace, "state": "completed"}
                     ),
                     "jobs_failed": self._db.jobs.count_documents({**workspace, "state": "failed"}),
+                    "jobs_stuck": self._count_stuck_jobs(workspace_id) if can_read_jobs else None,
                     "audit_events": (
                         self._db.audit_events.count_documents({"tenant": workspace_id})
                         if can_read_audit else None
@@ -724,32 +728,30 @@ class AdminExtensionService:
 
         return self._dashboard_cache.get(
             workspace_id=workspace_id,
-            section=f"activity:{int(can_read_jobs)}:{int(can_read_audit)}",
+            section=f"activity-v2:{int(can_read_jobs)}:{int(can_read_audit)}",
             max_age=60,
             load=load,
         )
 
+    def _count_stuck_jobs(self, workspace_id: str) -> int:
+        cutoff = utc_now() - timedelta(seconds=JOB_TIMEOUT_SECONDS)
+        return self._db.jobs.count_documents({
+            "workspace_id": workspace_id,
+            "state": "running",
+            "$or": [
+                {"started_at": {"$lt": cutoff}},
+                {"started_at": None, "created_at": {"$lt": cutoff}},
+            ],
+        })
+
     def dashboard_records(self, actor: Actor, workspace_id: str) -> dict[str, Any]:
         self.dashboard_scope(actor, workspace_id)
-        return self._dashboard_records(workspace_id)
-
-    def _dashboard_records(self, workspace_id: str) -> dict[str, Any]:
-        return self._dashboard_cache.get(
-            workspace_id=workspace_id,
-            section="records",
-            max_age=300,
-            shared_refresh=True,
-            load=lambda: {
-                "records_active": self._db.records.count_documents(
-                    {"workspace_id": workspace_id, "deleted_at": None}, maxTimeMS=2000
-                )
-            },
-        )
+        return self._dashboard_records.get(workspace_id)
 
     def dashboard_summary(self, actor: Actor, workspace_id: str) -> dict[str, Any]:
         scopes = self.dashboard_scope(actor, workspace_id)
         activity = self._dashboard_activity(workspace_id, scopes)
-        records = self._dashboard_records(workspace_id)
+        records = self._dashboard_records.get(workspace_id, wait_for_first=True)
         if "counts" not in activity or "records_active" not in records:
             raise ServiceUnavailableError(
                 "Dashboard summary is temporarily unavailable", retry_after=10

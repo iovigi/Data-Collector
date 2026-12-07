@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Database, FolderKanban, Layers, ListChecks, RefreshCw, ShieldCheck, XCircle } from "lucide-react";
+import { ClockAlert, Database, FolderKanban, Layers, ListChecks, RefreshCw, ShieldCheck, XCircle } from "lucide-react";
 import { Link, useParams } from "@/lib/router";
 import { apiFetch } from "@/lib/api/client";
 import type { DashboardActivity, DashboardRecords, DashboardTraffic, WorkspaceCapabilities } from "@/lib/api/types";
@@ -52,7 +52,11 @@ export default function WorkspaceOverviewPage() {
     queryKey: ["dashboard-records", wid],
     queryFn: ({ signal }) => apiFetch<DashboardRecords>(`${root}/records`, { signal }),
     staleTime: 60_000,
-    refetchInterval: (query) => query.state.data?.status === "pending" ? 10_000 : 300_000,
+    refetchInterval: (query) => {
+      if (query.state.data?.status === "pending") return 5_000;
+      if (query.state.error || query.state.data?.status !== "ready") return 15_000;
+      return 300_000;
+    },
     retry: false,
   });
   const trafficQuery = useQuery({
@@ -84,6 +88,8 @@ export default function WorkspaceOverviewPage() {
     { label: "Collections", value: counts?.collections, icon: Layers },
     { label: "Completed jobs", value: counts?.jobs_completed, icon: ListChecks },
     { label: "Failed jobs", value: counts?.jobs_failed, icon: XCircle },
+    { label: "Stuck jobs", value: counts?.jobs_stuck ?? (counts?.jobs_stuck === null ? "Restricted" : undefined),
+      icon: ClockAlert, hint: counts?.jobs_stuck != null ? "Running past the 30-minute worker timeout" : undefined },
     { label: "Audit events", value: counts ? counts.audit_events ?? "Restricted" : undefined, icon: ShieldCheck },
   ];
 
@@ -124,7 +130,7 @@ export default function WorkspaceOverviewPage() {
             <h2 id="inventory-heading" className="text-lg font-semibold">Workspace inventory</h2>
             <p className="text-xs text-[hsl(var(--muted-foreground))]">{activityStatus}</p>
           </div>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-6">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-7">
             {stats.map(({ label, value, icon: Icon, hint }) => (
               <Card key={label} className="min-w-0 p-4">
                 <div className="flex items-center gap-2 text-sm text-[hsl(var(--muted-foreground))]">

@@ -90,7 +90,14 @@ class WebSessionStore:
         except Exception as exc:
             raise self._unavailable(exc) from exc
 
-    def refresh(self, sid: str, auth_service: Any, *, force: bool = False) -> dict[str, Any] | None:
+    def refresh(
+        self,
+        sid: str,
+        auth_service: Any,
+        *,
+        force: bool = False,
+        rejected_token: str | None = None,
+    ) -> dict[str, Any] | None:
         """Rotate tokens once per session even under concurrent callers.
 
         Returns the (possibly already refreshed) session, or None if the session is gone or
@@ -108,7 +115,10 @@ class WebSessionStore:
             if current is None:
                 return None
             fresh_enough = int(current.get("expires_at", 0)) - REFRESH_MARGIN_SECONDS > time.time()
-            if fresh_enough and not force:
+            already_rotated = (
+                rejected_token is not None and current["access_token"] != rejected_token
+            )
+            if fresh_enough and (not force or already_rotated):
                 return current  # another request already rotated the tokens
             try:
                 tokens = auth_service.refresh(str(current.get("refresh_token", "")))

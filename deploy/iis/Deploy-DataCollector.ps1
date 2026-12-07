@@ -69,17 +69,25 @@ function Sync-FastCgi {
     foreach ($e in @($apps)) {
         if ([string]$e['fullPath'] -like "$Releases\*") { $apps.Remove($e); $changed = $true }
     }
-    if (-not (@($apps) | Where-Object { [string]$_['fullPath'] -eq $FcgiPython -and [string]$_['arguments'] -eq $FcgiScript })) {
-        $n = $apps.CreateElement('application')
-        $n.SetAttributeValue('fullPath', $FcgiPython); $n.SetAttributeValue('arguments', $FcgiScript)
-        # schema type uint: the PowerShell indexer would re-box these as Int32 (DISP_E_TYPEMISMATCH)
-        $n.SetAttributeValue('maxInstances', [uint32]4)
-        $n.SetAttributeValue('idleTimeout', [uint32]1800)
-        $n.SetAttributeValue('activityTimeout', [uint32]300)
-        $n.SetAttributeValue('requestTimeout', [uint32]330)
-        $n.SetAttributeValue('instanceMaxRequests', [uint32]10000)
-        $n.SetAttributeValue('signalBeforeTerminateSeconds', [uint32]10)
-        [void]$apps.Add($n); $changed = $true
+    $entry = @($apps) | Where-Object { [string]$_['fullPath'] -eq $FcgiPython -and [string]$_['arguments'] -eq $FcgiScript } | Select-Object -First 1
+    if (-not $entry) {
+        $entry = $apps.CreateElement('application')
+        $entry.SetAttributeValue('fullPath', $FcgiPython)
+        $entry.SetAttributeValue('arguments', $FcgiScript)
+        # schema type uint: the PowerShell indexer would re-box these as Int32
+        $entry.SetAttributeValue('maxInstances', [uint32]4)
+        $entry.SetAttributeValue('activityTimeout', [uint32]300)
+        $entry.SetAttributeValue('requestTimeout', [uint32]330)
+        $entry.SetAttributeValue('instanceMaxRequests', [uint32]10000)
+        $entry.SetAttributeValue('signalBeforeTerminateSeconds', [uint32]10)
+        [void]$apps.Add($entry)
+        $changed = $true
+    }
+    # FastCGI has its own idle timer even for an AlwaysRunning application pool.
+    # Seven days is the maximum IIS accepts. Update existing registrations in place.
+    if ([uint32]$entry['idleTimeout'] -ne 604800) {
+        $entry.SetAttributeValue('idleTimeout', [uint32]604800)
+        $changed = $true
     }
     if ($changed) { $sm.CommitChanges(); Write-Host '   FastCGI registration updated (server-wide change)' }
 }
@@ -239,6 +247,15 @@ Step 'Import check under the release interpreter'
 $env:PYTHONPATH = "$rel\app"
 Run "`"$rel\venv\Scripts\python.exe`" -c `"import deploy.iis, data_collector.hosting.iis_app, wfastcgi`"" | Out-Null
 Remove-Item Env:PYTHONPATH
+
+Step 'Ensure dashboard MongoDB indexes'
+$priorEnvFile = $env:DC_ENV_FILE
+try {
+    $env:DC_ENV_FILE = $EnvFile
+    Run "`"$rel\venv\Scripts\data-collector.exe`" ensure-dashboard-indexes" | Write-Host
+} finally {
+    $env:DC_ENV_FILE = $priorEnvFile
+}
 
 Step 'IIS site, app pool, ACLs'
 Ensure-Site

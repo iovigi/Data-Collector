@@ -268,6 +268,11 @@ def test_refresh_rotation_is_single_flight_across_concurrent_requests(bff):
     # every caller ends up with the same rotated token pair; no replay revoked the family
     assert len({r["refresh_token"] for r in results}) == 1
     assert client.get("/api/backend/me").status_code == 200
+    # Requests that saw the same rejected access token reuse the newly rotated session.
+    forced = store.refresh(
+        sid, container.auth_service, force=True, rejected_token=sess["access_token"],
+    )
+    assert forced["refresh_token"] == results[0]["refresh_token"]
 
 
 def test_redis_down_fails_closed(tmp_path, dist):

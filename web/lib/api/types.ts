@@ -230,6 +230,7 @@ export interface DashboardActivity extends DashboardSnapshot {
     collections: number;
     jobs_completed: number;
     jobs_failed: number;
+    jobs_stuck?: number | null;
     audit_events: number | null;
   };
   recent_projects?: Project[];

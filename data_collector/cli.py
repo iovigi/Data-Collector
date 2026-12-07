@@ -57,6 +57,17 @@ def ensure_indexes() -> None:
     click.echo("Indexes verified.")
 
 
+@main.command("ensure-dashboard-indexes")
+def ensure_dashboard_indexes() -> None:
+    """Create or verify the additive MongoDB dashboard indexes."""
+    container = build_container(get_settings())
+    try:
+        container.mongo.ensure_dashboard_indexes()
+    finally:
+        container.close()
+    click.echo("Dashboard indexes verified.")
+
+
 @main.command("migrate-legacy")
 @click.option("--workspace-id", required=True, help="Target workspace ID for legacy records")
 @click.option("--project-id", required=True, help="Target project ID")

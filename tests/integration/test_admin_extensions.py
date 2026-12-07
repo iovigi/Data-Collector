@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from threading import Event
+from time import monotonic, sleep
 
 import fakeredis
 import mongomock
 import pytest
 from data_collector.app import create_app
 from data_collector.config import Settings
+from data_collector.services.dashboard_record_counts import DashboardRecordCounts
 
 
 @pytest.fixture
@@ -307,22 +310,25 @@ def test_dashboard_records_are_independent_and_keep_last_snapshot(s1_ctx, monkey
         "/api/v1/workspaces", json={"slug": "record-cache", "name": "Records"}, headers=h_owner
     ).get_json()["id"]
     route = f"/api/v1/workspaces/{wid}/dashboard"
-    db = client.application.extensions["container"].mongo.db
-    now = datetime.now(UTC)
-    monkeypatch.setattr("data_collector.services.dashboard_cache.utc_now", lambda: now)
-    db.records.insert_many(
-        [
-            {"workspace_id": wid, "deleted_at": None},
-            {"workspace_id": wid, "deleted_at": now},
-            {"workspace_id": "another-workspace", "deleted_at": None},
-        ]
-    )
+    container = client.application.extensions["container"]
+    db = container.mongo.db
+    now = datetime.now(UTC).replace(microsecond=0)
+    monkeypatch.setattr("data_collector.services.dashboard_record_counts.utc_now", lambda: now)
+    db.records.insert_many([
+        {"workspace_id": wid, "deleted_at": None},
+        {"workspace_id": wid},  # Legacy documents without deleted_at are active.
+        {"workspace_id": wid, "deleted_at": now},
+        {"workspace_id": "another-workspace", "deleted_at": None},
+    ])
     count_documents = type(db.records).count_documents
+    started, release = Event(), Event()
     calls = []
 
     def count(collection, *args, **kwargs):
         if collection.name == "records":
             calls.append(args[0])
+            started.set()
+            assert release.wait(5)
             if len(calls) > 1:
                 raise ExecutionTimeout("count timed out")
         return count_documents(collection, *args, **kwargs)
@@ -331,18 +337,55 @@ def test_dashboard_records_are_independent_and_keep_last_snapshot(s1_ctx, monkey
 
     assert client.get(f"{route}/activity", headers=h_owner).get_json()["counts"]["projects"] == 0
     assert not calls
-    assert client.get(f"{route}/records", headers=h_owner).get_json()["records_active"] == 1
-    assert client.get(f"{route}/records", headers=h_owner).get_json()["status"] == "ready"
+    assert client.get(f"{route}/records", headers=h_owner).get_json()["status"] == "pending"
+    assert started.wait(5)
     assert client.get(f"{route}/records", headers=h_outsider).status_code == 404
-    assert len(calls) == 1
+    assert client.get(f"{route}/records", headers=h_owner).get_json()["status"] == "pending"
+    release.set()
+
+    def await_snapshot(field):
+        deadline = monotonic() + 5
+        while monotonic() < deadline:
+            snapshot = db.dashboard_snapshots.find_one({"_id": f"active-records:{wid}"}) or {}
+            if field in snapshot and not db.dashboard_snapshots.find_one(
+                {"_id": "active-record-count-refresh"}
+            ):
+                return snapshot
+            sleep(0.01)
+        pytest.fail("Background snapshot was not written")
+
+    assert await_snapshot("records_active")["records_active"] == 2
+    container.redis.client.flushdb()
+    assert DashboardRecordCounts(db).get(wid)["records_active"] == 2
 
     now += timedelta(minutes=5)
     stale = client.get(f"{route}/records", headers=h_owner).get_json()
     assert stale["status"] == "stale"
-    assert stale["records_active"] == 1
+    assert stale["records_active"] == 2
     assert stale["as_of"] == (now - timedelta(minutes=5)).isoformat()
+    await_snapshot("retry_at")
     assert client.get(f"{route}/records", headers=h_owner).get_json() == stale
     assert len(calls) == 2
+
+
+def test_dashboard_stuck_jobs_count_only_running_past_worker_timeout(s1_ctx):
+    client, h_owner, _, _, _, _ = s1_ctx
+    wid = client.post(
+        "/api/v1/workspaces", json={"slug": "stuck-jobs", "name": "Jobs"}, headers=h_owner
+    ).get_json()["id"]
+    db = client.application.extensions["container"].mongo.db
+    now = datetime.now(UTC)
+    old = now - timedelta(minutes=45)
+    db.jobs.insert_many([
+        {"workspace_id": wid, "state": "running", "created_at": old, "started_at": old},
+        {"workspace_id": wid, "state": "running", "created_at": old},
+        {"workspace_id": wid, "state": "running", "created_at": old, "started_at": now},
+        {"workspace_id": wid, "state": "queued", "created_at": old},
+        {"workspace_id": wid, "state": "completed", "created_at": old},
+        {"workspace_id": "other", "state": "running", "created_at": old, "started_at": old},
+    ])
+    res = client.get(f"/api/v1/workspaces/{wid}/dashboard/activity", headers=h_owner)
+    assert res.get_json()["counts"]["jobs_stuck"] == 2
 
 
 def test_dashboard_traffic_is_workspace_scoped_and_excludes_polling(s1_ctx, monkeypatch):

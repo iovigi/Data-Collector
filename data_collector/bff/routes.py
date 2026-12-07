@@ -279,7 +279,9 @@ def bff_backend(subpath: str) -> ResponseReturnValue:
     retryable = method == "GET" or bool(request.headers.get("Idempotency-Key"))
     if resp.status_code == 401 and retryable:
         resp.close()
-        refreshed = store.refresh(sid, container.auth_service, force=True)
+        refreshed = store.refresh(
+            sid, container.auth_service, force=True, rejected_token=str(session["access_token"]),
+        )
         if refreshed is None:
             return _unauthenticated("Session expired", clear=True)
         resp = _dispatch_v1(app, subpath, str(refreshed["access_token"]), body)

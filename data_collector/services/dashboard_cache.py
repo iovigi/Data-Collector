@@ -28,7 +28,6 @@ class DashboardCache:
         section: str,
         max_age: int,
         load: Callable[[], dict[str, Any]],
-        shared_refresh: bool = False,
     ) -> dict[str, Any]:
         key = f"{self._prefix}:{workspace_id}:{section}"
         retry_key = f"{key}:retry"
@@ -43,7 +42,7 @@ class DashboardCache:
         if retry:
             return stale or {"as_of": None, "status": "unavailable"}
 
-        lock_key = f"{self._prefix}:records:lock" if shared_refresh else f"{key}:lock"
+        lock_key = f"{key}:lock"
         try:
             token = self._cache.acquire_lock(lock_key, ttl_seconds=15, raise_on_error=True)
         except (RedisError, ConnectionError, TimeoutError):

@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { apiAuthPost, apiFetch } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
 import type { MeResponse, Workspace, WorkspaceCapabilities } from "@/lib/api/types";
 import { useTheme } from "@/components/providers";
 import { useExportDownloads } from "@/components/ExportDownloads";
@@ -62,10 +63,10 @@ export function AppShell({
   });
 
   useEffect(() => {
-    if (meQuery.isError) {
+    if (meQuery.error instanceof ApiError && meQuery.error.status === 401) {
       router.replace(`/login?next=${encodeURIComponent(pathname)}`);
     }
-  }, [meQuery.isError, pathname, router]);
+  }, [meQuery.error, pathname, router]);
 
   async function handleLogout() {
     clearExports();
