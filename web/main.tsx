@@ -6,6 +6,7 @@ import { Providers } from "@/components/providers";
 import { Link } from "@/lib/router";
 
 const HomeRedirectPage = lazy(() => import("@/app/page"));
+const AcceptInvitationPage = lazy(() => import("@/app/invitations/accept/page"));
 const LoginPage = lazy(() => import("@/app/(auth)/login/page"));
 const CreateWorkspacePage = lazy(() => import("@/app/onboarding/create-workspace/page"));
 const DeveloperApiPage = lazy(() => import("@/app/developer/api/page"));
@@ -90,6 +91,7 @@ const router = createBrowserRouter([
     children: [
       { path: "/", element: <HomeRedirectPage /> },
       { path: "/login", element: <LoginPage /> },
+      { path: "/invitations/accept", element: <AcceptInvitationPage /> },
       { path: "/onboarding/create-workspace", element: <CreateWorkspacePage /> },
       { path: "/developer/api", element: <DeveloperApiPage /> },
       { path: `${W}/overview`, element: <OverviewPage /> },

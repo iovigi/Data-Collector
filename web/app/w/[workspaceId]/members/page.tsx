@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useParams } from "@/lib/router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { invitationCode, invitationLink } from "@/lib/auth/invitations";
 import { apiFetch } from "@/lib/api/client";
 import type { InvitationItem, WorkspaceCapabilities, WorkspaceMember } from "@/lib/api/types";
 import { AppShell } from "@/components/layout/AppShell";
@@ -209,19 +210,17 @@ export default function MembersPage() {
       <Modal
         open={Boolean(createdInvite)}
         onClose={() => setCreatedInvite(null)}
-        title="Invitation Token (Shown Once)"
+        title="Invitation created"
       >
-        <p className="text-sm text-[hsl(var(--muted-foreground))]">
-          No SMTP provider is configured. Share this invitation ID and one-time token securely with{" "}
-          <strong>{createdInvite?.email}</strong>:
-        </p>
-        {createdInvite && (
-          <div className="mt-3 space-y-2 rounded border border-[hsl(var(--border))] bg-[hsl(var(--surface))] p-3 text-xs font-mono">
-            <div>Invitation ID: {createdInvite.id}</div>
-            <div className="break-all">Token: {createdInvite.invite_token}</div>
-            {createdInvite.invite_token && (
-              <CopyButton text={createdInvite.invite_token} label="Copy Token" />
-            )}
+        {createdInvite?.invite_token && (
+          <div className="space-y-4">
+            <p className="text-sm text-[hsl(var(--muted-foreground))]">
+              Copy the one-time invitation link and send it to <strong>{createdInvite.email}</strong>.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <CopyButton text={invitationLink(createdInvite.id, createdInvite.invite_token)} label="Copy invitation link" />
+              <CopyButton text={invitationCode(createdInvite.id, createdInvite.invite_token)} label="Copy invitation code" />
+            </div>
           </div>
         )}
       </Modal>

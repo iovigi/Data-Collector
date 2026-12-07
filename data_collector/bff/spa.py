@@ -24,7 +24,7 @@ CSP = (
 ASSET_MAX_AGE = 31_536_000
 
 _UI_PREFIXES = ("/onboarding/", "/w/", "/developer/")
-_UI_EXACT = frozenset({"/", "/login"})
+_UI_EXACT = frozenset({"/", "/login", "/invitations/accept"})
 
 
 def is_ui_route(path: str) -> bool:
@@ -64,6 +64,7 @@ def register_spa(app: Flask, dist_dir: str) -> None:
 
     @app.get("/")
     @app.get("/login")
+    @app.get("/invitations/accept")
     def spa_root() -> Response:
         return _index()
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -265,7 +266,7 @@ class AdminExtensionService:
                 out.append(s)
         return out
 
-    def accept_invitation(self, actor: Actor, invitation_id: str, token: str) -> dict[str, Any]:
+    def _valid_invitation(self, invitation_id: str, token: str) -> dict[str, Any]:
         oid = to_object_id(invitation_id, "invitation_id")
         inv = self._db.invitations.find_one({"_id": oid})
         if inv is None or inv.get("status") != "pending":
@@ -276,14 +277,23 @@ class AdminExtensionService:
                 exp = exp.replace(tzinfo=UTC)
             if exp < utc_now():
                 raise ValidationError("Invitation has expired")
-        if hash_token(token) != inv.get("token_hash"):
+        if not hmac.compare_digest(hash_token(token), str(inv.get("token_hash") or "")):
             raise AuthorizationError("Invalid invitation token")
+        return dict(inv)
+
+    def verify_invitation_email(self, invitation_id: str, token: str, email: str) -> None:
+        inv = self._valid_invitation(invitation_id, token)
+        if email.strip().lower() != inv["email"]:
+            raise AuthorizationError("Enter the email address that received this invitation")
+
+    def accept_invitation(self, actor: Actor, invitation_id: str, token: str) -> dict[str, Any]:
+        inv = self._valid_invitation(invitation_id, token)
         user = self._users.find_by_id(actor.principal_id)
         if user is None or str(user.get("email", "")).lower() != str(inv["email"]).lower():
             raise AuthorizationError("Invitation email does not match authenticated user")
 
         consumed = self._db.invitations.find_one_and_update(
-            {"_id": oid, "status": "pending"},
+            {"_id": inv["_id"], "status": "pending"},
             {"$set": {"status": "accepted", "accepted_at": utc_now()}},
         )
         if consumed is None:

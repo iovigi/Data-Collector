@@ -11,6 +11,10 @@ All existing `/api/v1/*` endpoints are preserved. The following extensions were 
 - `POST /api/v1/workspaces/{wid}/invitations` — create 7-day single-use hashed invitation link.
 - `GET /api/v1/workspaces/{wid}/invitations` — list workspace invitations.
 - `POST /api/v1/invitations/{invitationId}/accept` — accept invitation with token.
+- In **Members & Access**, copy the one-time invitation link or code when you create the invitation.
+  The recipient opens `/invitations/accept` and enters the invited email address. A new user
+  chooses a password. An existing user enters their current password. The browser endpoint
+  `POST /api/auth/invitation` verifies the invitation and opens a session for the recipient.
 - `POST /api/v1/invitations/{invitationId}/revoke` — revoke pending invitation.
 
 ## Lifecycle, Jobs, Audit, Trash & M11 Management

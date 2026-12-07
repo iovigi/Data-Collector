@@ -106,6 +106,54 @@ def test_login_sets_opaque_httponly_session_and_no_tokens(bff):
     assert keys and all(sid not in k for k in keys)
 
 
+
+def test_invitation_link_creates_account_and_session_without_resetting_existing_password(bff):
+    app, container, _ = bff
+    owner = app.test_client()
+    assert _login(owner).status_code == 200
+    workspace = owner.post(
+        "/api/backend/workspaces",
+        json={"slug": "invite-test", "name": "Invitations"},
+        headers=_unsafe_headers(owner),
+    ).get_json()["id"]
+
+    def invite(email):
+        response = owner.post(
+            f"/api/backend/workspaces/{workspace}/invitations",
+            json={"email": email, "role": "viewer"},
+            headers=_unsafe_headers(owner),
+        )
+        assert response.status_code == 201
+        result = response.get_json()
+        return {"invitation_id": result["id"], "token": result["invite_token"], "email": email}
+
+    invitee = app.test_client()
+    endpoint = "/api/auth/invitation"
+    request = {**invite("new@example.com"), "password": "NewAccountPassword123"}
+    assert invitee.post(endpoint, json=request).status_code == 403
+    bad = invitee.post(
+        endpoint, json={**request, "email": "wrong@example.com"}, headers={"Origin": ORIGIN}
+    )
+    assert bad.status_code == 403
+    assert container.users.find_by_email("wrong@example.com") is None
+    joined = invitee.post(endpoint, json=request, headers={"Origin": ORIGIN})
+    assert joined.status_code == 200
+    assert joined.get_json()["workspace_id"] == workspace
+    assert "access_token" not in joined.get_json()
+    assert invitee.get_cookie("dc_sid") is not None
+    assert invitee.get(f"/api/backend/workspaces/{workspace}").status_code == 200
+    assert invitee.post(endpoint, json=request, headers={"Origin": ORIGIN}).status_code == 404
+
+    existing = {**invite("bob@example.com"), "password": "WouldReplacePassword123"}
+    assert invitee.post(endpoint, json=existing, headers={"Origin": ORIGIN}).status_code == 401
+    joined_bob = invitee.post(
+        endpoint, json={**existing, "password": PASSWORD}, headers={"Origin": ORIGIN}
+    )
+    assert joined_bob.status_code == 200
+    assert joined_bob.get_json()["user"]["email"] == "bob@example.com"
+    assert _login(app.test_client(), email="bob@example.com").status_code == 200
+
+
 def test_login_rejects_foreign_origin_and_bad_credentials(bff):
     app, _, _ = bff
     client = app.test_client()
@@ -325,6 +373,7 @@ def test_spa_routes_assets_and_no_fallback_for_api(bff):
     for path in (
         "/",
         "/login",
+        "/invitations/accept",
         "/w/abc/overview",
         "/onboarding/create-workspace",
         "/developer/api",

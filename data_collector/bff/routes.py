@@ -15,14 +15,17 @@ import logging
 
 from flask import Blueprint, Flask, Response, current_app, jsonify, request
 from flask.typing import ResponseReturnValue
+from pydantic import Field
 from werkzeug.test import EnvironBuilder, run_wsgi_app
 
 from data_collector.api.errors import error_response
 from data_collector.api.middleware import get_container
+from data_collector.api.schemas import LoginRequest
 from data_collector.bff.allowlist import is_allowed_backend_path
 from data_collector.bff.csrf import create_csrf_token, is_trusted_origin, verify_csrf_token
 from data_collector.bff.session_store import WebSessionStore
 from data_collector.domain.exceptions import BadRequestError
+from data_collector.domain.identities import Actor
 from data_collector.infrastructure.logging import get_request_id, set_request_context
 
 logger = logging.getLogger(__name__)
@@ -133,6 +136,30 @@ def _audit(action: str, actor_id: str, decision: str = "allow") -> None:
 # --------------------------------------------------------------------------- auth
 
 
+class InvitationSignupRequest(LoginRequest):
+    invitation_id: str = Field(pattern=r"^[a-f0-9]{24}$")
+    token: str = Field(min_length=1, max_length=128)
+
+
+def _signed_in_response(tokens: dict, actor: Actor, **extra: object) -> Response:
+    store = _store()
+    sid_name, _ = cookie_names()
+    previous = request.cookies.get(sid_name)
+    if previous:  # session fixation: never keep a pre-login session id
+        store.delete(previous)
+    sid = store.create(tokens, user_id=actor.principal_id, email=actor.email)
+
+    resp = jsonify(
+        {
+            "authenticated": True,
+            "user": {"principal_id": actor.principal_id, "email": actor.email},
+            **extra,
+        }
+    )
+    _set_session_cookies(resp, sid)
+    return resp
+
+
 @bff_bp.post("/api/auth/login")
 def bff_login() -> ResponseReturnValue:
     if not _origin_ok():
@@ -142,25 +169,31 @@ def bff_login() -> ResponseReturnValue:
         raise BadRequestError("JSON object body is required")
     email = str(body.get("email") or "")
     password = str(body.get("password") or "")
-
-    container = get_container()
-    tokens = container.auth_service.login(
+    tokens = get_container().auth_service.login(
         email, password, client_ip=request.remote_addr or "unknown"
     )
-    actor = container.auth_service.authenticate_bearer(tokens["access_token"])
+    actor = get_container().auth_service.authenticate_bearer(tokens["access_token"])
+    return _signed_in_response(tokens, actor)
 
-    store = _store()
-    sid_name, _ = cookie_names()
-    previous = request.cookies.get(sid_name)
-    if previous:  # session fixation: never keep a pre-login session id
-        store.delete(previous)
-    sid = store.create(tokens, user_id=actor.principal_id, email=actor.email)
 
-    resp = jsonify(
-        {"authenticated": True, "user": {"principal_id": actor.principal_id, "email": actor.email}}
+@bff_bp.post("/api/auth/invitation")
+def bff_accept_invitation() -> ResponseReturnValue:
+    if not _origin_ok():
+        return _forbidden("Untrusted request origin")
+    signup = InvitationSignupRequest.model_validate(request.get_json(silent=True))
+    email = signup.email.strip().lower()
+    container = get_container()
+    ip = request.remote_addr or "unknown"
+    container.redis.rate_limiter.check(
+        f"invitation:{ip}", container.settings.rate_limit_login_per_minute, is_mutation=True
     )
-    _set_session_cookies(resp, sid)
-    return resp
+    container.admin_ext.verify_invitation_email(signup.invitation_id, signup.token, email)
+    if container.users.find_by_email(email) is None:
+        container.auth_service.register_user(email, signup.password)
+    tokens = container.auth_service.login(email, signup.password, client_ip=ip)
+    actor = container.auth_service.authenticate_bearer(tokens["access_token"])
+    invitation = container.admin_ext.accept_invitation(actor, signup.invitation_id, signup.token)
+    return _signed_in_response(tokens, actor, workspace_id=invitation["workspace_id"])
 
 
 @bff_bp.post("/api/auth/logout")
