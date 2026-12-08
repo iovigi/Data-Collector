@@ -12,6 +12,7 @@ from data_collector.api.schemas import (
     AddMemberRequest,
     AggregateRequest,
     BatchCreateRecordsRequest,
+    ChangePasswordRequest,
     CreateApiKeyRequest,
     CreateCollectionRequest,
     CreateProjectRequest,
@@ -21,6 +22,7 @@ from data_collector.api.schemas import (
     DeleteRecordRequest,
     DistinctValuesRequest,
     HistogramRequest,
+    IssuePasswordResetRequest,
     LoginRequest,
     RefreshRequest,
     SearchRecordsRequest,
@@ -45,6 +47,8 @@ from data_collector.domain.pipelines import (
 from data_collector.domain.source_indexes import IndexChange, IndexDefinition, IndexKey
 
 _MODELS: list[type[BaseModel]] = [
+    ChangePasswordRequest,
+    IssuePasswordResetRequest,
     LoginRequest,
     RefreshRequest,
     CreateWorkspaceRequest,
@@ -89,6 +93,8 @@ _ENDPOINT_BODY_MAP: dict[str, str] = {
     "api_v1.pipelines_v1.submit_pipeline": "PipelineRunRequest",
     "api_v1.pipelines_v1.manage_source_schema": "SchemaOperation",
     "api_v1.auth_v1.login": "LoginRequest",
+    "api_v1.auth_v1.change_password": "ChangePasswordRequest",
+    "api_v1.admin_ext_v1.issue_member_password_reset": "IssuePasswordResetRequest",
     "api_v1.auth_v1.refresh": "RefreshRequest",
     "api_v1.auth_v1.logout": "RefreshRequest",
     "api_v1.workspaces_v1.create_workspace": "CreateWorkspaceRequest",

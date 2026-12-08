@@ -223,15 +223,26 @@ def test_password_reset_is_admin_scoped_expiring_single_use_and_blocks_old_refre
         issue, json={"email": "alice@example.com"}, headers=_unsafe_headers(admin),
     ).status_code == 404
 
-    def issue_link():
-        issued = admin.post(
-            issue, json={"email": "bob@example.com"}, headers=_unsafe_headers(admin),
-        )
+    for invalid in (0, 1441, 1.5, True):
+        assert admin.post(
+            issue, headers=_unsafe_headers(admin),
+            json={"email": "bob@example.com", "expires_in_minutes": invalid},
+        ).status_code == 422
+
+    def issue_link(minutes=None):
+        body = {"email": "bob@example.com"}
+        if minutes is not None:
+            body["expires_in_minutes"] = minutes
+        start = datetime.now(UTC)
+        issued = admin.post(issue, json=body, headers=_unsafe_headers(admin))
         assert issued.status_code == 201
         token = issued.get_json()
+        expiry = datetime.fromisoformat(token["expires_at"])
+        lifetime = timedelta(minutes=minutes if minutes is not None else 30)
+        assert start + lifetime <= expiry <= datetime.now(UTC) + lifetime
         return {key: token[key] for key in ("account", "request", "proof")}
 
-    old_link, new_link = issue_link(), issue_link()
+    old_link, new_link = issue_link(), issue_link(1440)
     endpoint = "/api/auth/reset-password"
     new_password = "UpdatedPassword123!"
 
@@ -258,6 +269,53 @@ def test_password_reset_is_admin_scoped_expiring_single_use_and_blocks_old_refre
     assert app.test_client().post(
         "/api/v1/auth/refresh", json={"refresh_token": original_session["refresh_token"]},
     ).status_code == 401
+
+
+def test_self_service_password_change_requires_current_password_and_invalidates_old_secrets(bff):
+    app, container, _ = bff
+    endpoint = "/api/backend/me/password"
+    payload = {"current_password": PASSWORD, "new_password": "SelfServicePassword123!"}
+    user = app.test_client()
+    assert user.post(endpoint, json=payload).status_code == 401
+    assert _login(user, "bob@example.com").status_code == 200
+    assert user.post(endpoint, json=payload, headers={"Origin": ORIGIN}).status_code == 403
+    assert user.post(
+        endpoint, headers=_unsafe_headers(user),
+        json={**payload, "current_password": "WrongPassword123!"},
+    ).status_code == 403
+
+    admin_email = "reset-issuer@example.com"
+    container.auth_service.bootstrap_admin(admin_email, PASSWORD)
+    admin = app.test_client()
+    assert _login(admin, admin_email).status_code == 200
+    wid = admin.post(
+        "/api/backend/workspaces", headers=_unsafe_headers(admin),
+        json={"slug": "self-password", "name": "Self service"},
+    ).get_json()["id"]
+    bob = container.users.find_by_email("bob@example.com")
+    container.workspaces.set_membership(wid, str(bob["_id"]), "viewer")
+    issued = admin.post(
+        f"/api/backend/workspaces/{wid}/members/password-reset",
+        headers=_unsafe_headers(admin), json={"email": "bob@example.com"},
+    ).get_json()
+    old_refresh = container.auth_service.login("bob@example.com", PASSWORD)["refresh_token"]
+
+    assert user.post(endpoint, json=payload, headers=_unsafe_headers(user)).status_code == 200
+    client = app.test_client()
+    assert _login(client, "bob@example.com").status_code == 401
+    assert _login(client).status_code == 200  # A different user's credentials still work.
+    assert client.post(
+        "/api/auth/login", headers={"Origin": ORIGIN},
+        json={"email": "bob@example.com", "password": payload["new_password"]},
+    ).status_code == 200
+    refresh = client.post("/api/v1/auth/refresh", json={"refresh_token": old_refresh})
+    assert refresh.status_code == 401
+    reset_data = {key: issued[key] for key in ("account", "request", "proof")}
+    assert client.post(
+        "/api/auth/reset-password", headers={"Origin": ORIGIN},
+        json={**reset_data, "password": "ReplacementPassword123!"},
+    ).status_code == 422
+
 
 def test_login_rejects_foreign_origin_and_bad_credentials(bff):
     app, _, _ = bff
@@ -480,6 +538,7 @@ def test_spa_routes_assets_and_no_fallback_for_api(bff):
         "/login",
         "/invitations/accept",
         "/reset-password",
+        "/account/password",
         "/w/abc/overview",
         "/onboarding/create-workspace",
         "/developer/api",

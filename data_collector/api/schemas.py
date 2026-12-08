@@ -14,6 +14,16 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=12, max_length=256)
+
+
+class IssuePasswordResetRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    expires_in_minutes: int = Field(default=30, strict=True, ge=1, le=1440)
+
+
 class RefreshRequest(BaseModel):
     refresh_token: str = Field(min_length=10)
 

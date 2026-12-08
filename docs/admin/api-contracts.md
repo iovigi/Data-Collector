@@ -19,11 +19,15 @@ All existing `/api/v1/*` endpoints are preserved. The following extensions were 
   The user keeps the role granted by the accepted invitation or their existing membership.
   `POST /api/v1/invitations/{invitationId}/revoke` revokes a pending invitation.
 - A deployment administrator who manages the workspace can generate a password reset for an
-  active member via `POST /api/v1/workspaces/{wid}/members/password-reset` with `email`.
-  The link returned by the admin UI expires after 30 minutes and only the latest link can be used.
+  active member via `POST /api/v1/workspaces/{wid}/members/password-reset` with `email` and an
+  optional integer `expires_in_minutes` from 1 to 1,440. The default is 30 minutes and only the
+  latest link can be used.
   The reset page reads lookup parameters from the query string and the secret proof from the URL
   fragment. `POST /api/auth/reset-password` consumes the link. Previous refresh tokens can no
   longer renew sessions, and existing access tokens expire on their normal schedule.
+- Signed-in users can change their password from **Change password**. The personal endpoint
+  `POST /api/v1/me/password` verifies `current_password` before applying `new_password`.
+  It invalidates outstanding reset links and previous refresh tokens.
 - `POST /api/v1/invitations/{invitationId}/revoke` — revoke pending invitation.
 
 ## Lifecycle, Jobs, Audit, Trash & M11 Management

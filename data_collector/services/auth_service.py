@@ -92,7 +92,14 @@ class AuthService:
         user = self._users.find_by_id(actor.principal_id)
         return bool(user and user.get("is_superadmin") is True and user.get("status") == "active")
 
-    def issue_password_reset(self, actor: Actor, workspace_id: str, email: str) -> dict[str, Any]:
+    def issue_password_reset(
+        self,
+        actor: Actor,
+        workspace_id: str,
+        email: str,
+        *,
+        expires_in_minutes: int = 30,
+    ) -> dict[str, Any]:
         role = self._workspaces.get_membership_role(workspace_id, actor.principal_id)
         require_workspace_membership(actor, workspace_id, role, Scope.WORKSPACE_MANAGE)
         if not self.can_issue_password_reset(actor):
@@ -106,7 +113,7 @@ class AuthService:
 
         request_id = secrets.token_urlsafe(12)
         proof = secrets.token_urlsafe(32)
-        expires_at = datetime.now(UTC) + timedelta(minutes=30)
+        expires_at = datetime.now(UTC) + timedelta(minutes=expires_in_minutes)
         if not self._users.save_password_reset(
             user_id,
             hash_token(f"{request_id}.{proof}"),
@@ -120,6 +127,7 @@ class AuthService:
             action="password_reset.issue",
             target=f"user:{user_id}",
             decision="allow",
+            metadata={"expires_in_minutes": expires_in_minutes},
         )
         return {
             "account": user_id,
@@ -155,6 +163,42 @@ class AuthService:
             actor_id=user_id,
             action="password_reset.complete",
             target=f"user:{user_id}",
+            decision="allow",
+        )
+
+    def change_password(self, actor: Actor, current_password: str, new_password: str) -> None:
+        if (
+            actor.principal_type != PrincipalType.USER
+            or actor.workspace_id is not None
+            or actor.is_mcp
+            or actor.scopes is not None
+        ):
+            raise AuthorizationError("Sign in with your account to change your password")
+        if self._rate_limiter is not None:
+            self._rate_limiter.check(
+                f"password-change:{actor.principal_id}",
+                self._settings.rate_limit_login_per_minute,
+                is_mutation=True,
+            )
+
+        user = self._users.find_by_id(actor.principal_id)
+        if user is None or user.get("status") != "active":
+            raise AuthorizationError("Account unavailable")
+        old_hash = str(user.get("password_hash", ""))
+        valid, _ = verify_password(current_password, old_hash)
+        if not valid:
+            raise AuthorizationError("Current password is incorrect")
+        if current_password == new_password:
+            raise ValidationError("Choose a different new password")
+        if not self._users.change_password(
+            actor.principal_id, old_hash, hash_password(new_password)
+        ):
+            raise ConflictError("Password changed while this request was running. Try again.")
+        self._audit.record(
+            tenant=None,
+            actor_id=actor.principal_id,
+            action="password.change",
+            target=f"user:{actor.principal_id}",
             decision="allow",
         )
 

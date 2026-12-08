@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { useRouter } from "@/lib/router";
+import { Link, useRouter } from "@/lib/router";
 import { apiFetch } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import type { Project, Workspace } from "@/lib/api/types";
@@ -49,6 +49,9 @@ export default function OnboardingCreateWorkspacePage() {
       <PageHeader
         title="Create your first workspace"
         subtitle="Workspaces isolate tenants, projects, collections, API keys, and audit logs."
+        actions={<Link href="/account/password" className="text-sm text-[hsl(var(--primary))] hover:underline">
+          Change password
+        </Link>}
       />
       <Card>
         <form onSubmit={handleCreate} className="space-y-4">

@@ -77,9 +77,22 @@ class UserRepository:
         )
         return str(user["password_reset"]["workspace_id"]) if user else None
 
+    def change_password(self, user_id: str, old_hash: str, new_hash: str) -> bool:
+        return self._replace_password(
+            {
+                "_id": to_object_id(user_id, "user_id"),
+                "status": "active",
+                "password_hash": old_hash,
+            },
+            new_hash,
+        )
+
     def consume_password_reset(self, user_id: str, token_hash: str, new_hash: str) -> bool:
+        return self._replace_password(self._password_reset_filter(user_id, token_hash), new_hash)
+
+    def _replace_password(self, query: dict[str, Any], new_hash: str) -> bool:
         result = self._col.update_one(
-            self._password_reset_filter(user_id, token_hash),
+            query,
             {
                 "$set": {"password_hash": new_hash, "updated_at": utc_now()},
                 "$inc": {"password_version": 1},

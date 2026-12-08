@@ -6,6 +6,7 @@ from flask import Blueprint, current_app, jsonify, request
 from flask.typing import ResponseReturnValue
 
 from data_collector.api.middleware import get_container, get_current_actor, require_auth
+from data_collector.api.schemas import IssuePasswordResetRequest
 from data_collector.domain.exceptions import BadRequestError, ServiceUnavailableError
 from data_collector.infrastructure.workspace_traffic import WorkspaceTraffic
 
@@ -120,9 +121,10 @@ def list_invitations(wid: str) -> ResponseReturnValue:
 @admin_ext_bp.post("/workspaces/<wid>/members/password-reset")
 @require_auth(is_mutation=True)
 def issue_member_password_reset(wid: str) -> ResponseReturnValue:
+    dto = IssuePasswordResetRequest.model_validate(_json_body())
     return jsonify(
         get_container().auth_service.issue_password_reset(
-            get_current_actor(), wid, str(_json_body().get("email") or "")
+            get_current_actor(), wid, dto.email, expires_in_minutes=dto.expires_in_minutes
         )
     ), 201
 

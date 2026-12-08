@@ -36,6 +36,8 @@ export default function MembersPage() {
   const [inviteRole, setInviteRole] = useState<"admin" | "editor" | "viewer">("editor");
   const [createdInvite, setCreatedInvite] = useState<InvitationItem | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<InvitationItem | null>(null);
+  const [resetEmail, setResetEmail] = useState<string | null>(null);
+  const [resetMinutes, setResetMinutes] = useState("30");
   const [resetLink, setResetLink] = useState<{ url: string; email: string; expiresAt: string } | null>(null);
 
   const capsQuery = useQuery({
@@ -87,14 +89,15 @@ export default function MembersPage() {
   });
 
   const resetMutation = useMutation({
-    mutationFn: (email: string) =>
+    mutationFn: ({ email, minutes }: { email: string; minutes: number }) =>
       apiFetch<PasswordResetLink>(`/workspaces/${wid}/members/password-reset`, {
-        method: "POST", body: { email },
+        method: "POST", body: { email, expires_in_minutes: minutes },
       }),
-    onSuccess: (res, email) => {
+    onSuccess: (res, { email }) => {
       const url = new URL("/reset-password", window.location.origin);
       url.search = new URLSearchParams({ account: res.account, request: res.request }).toString();
       url.hash = new URLSearchParams({ proof: res.proof }).toString();
+      setResetEmail(null);
       setResetLink({ url: url.href, email, expiresAt: res.expires_at });
     },
     onError: (err: Error) =>
@@ -204,7 +207,10 @@ export default function MembersPage() {
                     )}
                     {(member || inv.status === "accepted") && invitesQuery.data.can_reset_passwords && (
                       <Button type="button" size="sm" variant="secondary" disabled={resetMutation.isPending}
-                        onClick={() => resetMutation.mutate(inv.email)}>
+                        onClick={() => {
+                          setResetMinutes("30");
+                          setResetEmail(inv.email);
+                        }}>
                         Generate password reset link
                       </Button>
                     )}
@@ -290,12 +296,37 @@ export default function MembersPage() {
         </div>
       </Modal>
 
+      <Modal open={Boolean(resetEmail)} onClose={() => {
+        if (!resetMutation.isPending) setResetEmail(null);
+      }} title="Generate password reset link">
+        <form className="space-y-4" onSubmit={(event) => {
+          event.preventDefault();
+          if (resetEmail && !resetMutation.isPending) {
+            resetMutation.mutate({ email: resetEmail, minutes: Number(resetMinutes) });
+          }
+        }}>
+          <p className="text-sm">Create a one-time link for <strong>{resetEmail}</strong>.</p>
+          <div className="space-y-1">
+            <label htmlFor="reset-minutes" className="text-sm font-medium">Link lifetime (minutes)</label>
+            <Input id="reset-minutes" type="number" min={1} max={1440} step={1} required
+              value={resetMinutes} onChange={(event) => setResetMinutes(event.target.value)} />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="secondary" disabled={resetMutation.isPending}
+              onClick={() => setResetEmail(null)}>Cancel</Button>
+            <Button type="submit" disabled={resetMutation.isPending}>
+              {resetMutation.isPending ? "Generating…" : "Generate link"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
       <Modal open={Boolean(resetLink)} onClose={() => setResetLink(null)} title="Password reset link">
         {resetLink && (
           <div className="space-y-4">
             <p className="text-sm">
               Share this one-time link with <strong>{resetLink.email}</strong>.
-              It expires at {new Date(resetLink.expiresAt).toLocaleTimeString()}.
+              It expires at {new Date(resetLink.expiresAt).toLocaleString()}.
             </p>
             <CopyButton text={resetLink.url} label="Copy password reset link" />
           </div>

@@ -231,6 +231,11 @@ export function AppShell({
                 {meQuery.data.email}
               </span>
             )}
+            <Link href="/account/password" aria-label="Change password"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[hsl(var(--border))] px-2 py-1.5 text-xs font-medium hover:bg-[hsl(var(--muted))]">
+              <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Change password</span>
+            </Link>
             <button
               type="button"
               onClick={handleLogout}

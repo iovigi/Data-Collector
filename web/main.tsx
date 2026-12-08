@@ -5,6 +5,7 @@ import "@/styles/globals.css";
 import { Providers } from "@/components/providers";
 import { Link } from "@/lib/router";
 
+const ChangePasswordPage = lazy(() => import("@/app/account/password/page"));
 const HomeRedirectPage = lazy(() => import("@/app/page"));
 const ResetPasswordPage = lazy(() => import("@/app/reset-password/page"));
 const AcceptInvitationPage = lazy(() => import("@/app/invitations/accept/page"));
@@ -92,6 +93,7 @@ const router = createBrowserRouter([
     children: [
       { path: "/", element: <HomeRedirectPage /> },
       { path: "/login", element: <LoginPage /> },
+      { path: "/account/password", element: <ChangePasswordPage /> },
       { path: "/invitations/accept", element: <AcceptInvitationPage /> },
       { path: "/reset-password", element: <ResetPasswordPage /> },
       { path: "/onboarding/create-workspace", element: <CreateWorkspacePage /> },
