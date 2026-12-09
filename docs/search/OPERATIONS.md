@@ -5,6 +5,7 @@
 COLLECTION_COUNTS_ENABLED=true
 COLLECTION_COUNT_CACHE_TTL_SECONDS=900
 COLLECTION_COUNT_MAX_TIME_MS=1000
+COLLECTION_COUNT_REFRESH_MAX_TIME_MS=15000
 COLLECTION_COUNT_MAX_CONCURRENT=1
 COLLECTION_COUNT_BATCH_MAX=25
 
@@ -16,6 +17,11 @@ FULLTEXT_SEARCH_BACKEND=disabled
 SEARCH_BACKFILL_ENABLED=false
 SEARCH_SOURCE_MONGODB_URI=mongodb://dc_search_ro:<password>@<host>:27017/data_collector?authSource=data_collector
 ```
+
+Loading an uncached count uses the short budget. An explicit refresh uses the separate
+refresh budget and hints the verified tenant and deletion index. On IIS upgrades the
+deployment script ensures the index. Other existing installs can run
+`data-collector ensure-dashboard-indexes` with the deployment's MongoDB configuration.
 
 ## 2. Dry-Run Plan & Manual Backfill (PowerShell)
 ```powershell

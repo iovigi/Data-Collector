@@ -7,6 +7,7 @@ import mongomock
 from data_collector.app import create_app
 from data_collector.config import Settings
 from data_collector.mcp.tools import list_tool_names
+from pymongo.errors import ExecutionTimeout
 
 
 def _register_and_login(app, client, email: str) -> str:
@@ -19,7 +20,7 @@ def _register_and_login(app, client, email: str) -> str:
     return str(login.get_json()["access_token"])
 
 
-def test_tiered_counts_batch_isolation_and_no_source_writes() -> None:
+def test_tiered_counts_batch_isolation_and_no_source_writes(monkeypatch) -> None:
     cfg = Settings(
         app_env="test",
         jwt_secret_key="test-jwt-secret-key-at-least-32-chars!!",
@@ -100,6 +101,37 @@ def test_tiered_counts_batch_isolation_and_no_source_writes() -> None:
     # Refresh returns 202 Accepted.
     ref = client.post(f"/api/v1/collections/{col['id']}/record-count/refresh", headers=h_a)
     assert ref.status_code == 202
+
+    container = app.extensions["container"]
+    service = container.collection_counts
+    records = container.mongo.db.records
+    # A slow count exceeds the cold-read budget but can complete on explicit refresh.
+    count_documents = type(records).count_documents
+    budgets = []
+
+    def slow_count(collection, query, *, hint, maxTimeMS):
+        assert list(collection.index_information()[hint]["key"])[:4] == [
+            ("workspace_id", 1), ("project_id", 1), ("collection_id", 1), ("deleted_at", 1),
+        ]
+        budgets.append(maxTimeMS)
+        if maxTimeMS < 1500:
+            raise ExecutionTimeout("Exceeded time limit", 50)
+        return count_documents(collection, query, hint=hint, maxTimeMS=maxTimeMS)
+
+    service.invalidate_collection(ws["id"], proj["id"], col["id"])
+    monkeypatch.setattr(type(records), "count_documents", slow_count)
+    count_path = f"/api/v1/collections/{col['id']}/record-count"
+    assert client.get(count_path, headers=h_a).get_json()["status"] == "unavailable"
+    refreshed = client.post(f"{count_path}/refresh", headers=h_a)
+    assert refreshed.status_code == 202
+    assert refreshed.get_json()["active"]["value"] == 2
+    assert budgets == [1000, 15000]
+
+    monkeypatch.setattr(cfg, "collection_count_refresh_max_time_ms", 1000)
+    timed_out = client.post(f"{count_path}/refresh", headers=h_a)
+    assert timed_out.status_code == 503
+    assert timed_out.get_json()["error"]["message"] == "Source count exceeded 1000ms budget"
+    assert client.get(count_path, headers=h_a).get_json()["active"]["value"] == 2
 
     # Broad contains is blocked with 422 QUERY_NOT_INDEXED.
     bad_search = client.post(

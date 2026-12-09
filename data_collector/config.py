@@ -136,6 +136,7 @@ class Settings(BaseSettings):
     collection_counts_enabled: bool = Field(default=True)
     collection_count_cache_ttl_seconds: int = Field(default=900, ge=10, le=86400)
     collection_count_max_time_ms: int = Field(default=1000, ge=100, le=30000)
+    collection_count_refresh_max_time_ms: int = Field(default=15000, ge=100, le=30000)
     collection_count_max_concurrent: int = Field(default=1, ge=1, le=16)
     collection_count_batch_max: int = Field(default=25, ge=1, le=100)
     collection_count_background_refresh: bool = Field(default=False)

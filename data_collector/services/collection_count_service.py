@@ -13,8 +13,9 @@ import threading
 from datetime import UTC, datetime
 from typing import Any
 
+from pymongo import timeout
 from pymongo.database import Database
-from pymongo.errors import OperationFailure, PyMongoError
+from pymongo.errors import PyMongoError
 
 from data_collector.config import Settings
 from data_collector.domain.exceptions import ValidationError
@@ -77,36 +78,36 @@ class CollectionCountService:
         self._collections = collections
         self._cache = cache
         self._sem = threading.BoundedSemaphore(settings.collection_count_max_concurrent)
-        self._index_verified: bool | None = None
+        self._count_index: str | None = None
         self._index_lock = threading.Lock()
 
     def has_safe_count_index(self) -> bool:
         """Inspect existing source indexes read-only; never creates or modifies indexes."""
+        return self._safe_count_index() is not None
+
+    def _safe_count_index(self) -> str | None:
         with self._index_lock:
-            if self._index_verified is not None:
-                return self._index_verified
+            if self._count_index is not None:
+                return self._count_index
             try:
-                indexes = list(self._records_col.list_indexes())
-            except Exception:
-                # If index metadata cannot be inspected safely, fail closed to unavailable.
-                return False
-            matched = False
+                with timeout(2):
+                    indexes = list(self._records_col.list_indexes())
+            except PyMongoError:
+                return None
             for idx in indexes:
-                keys = idx.get("key")
-                if not keys:
+                if idx.get("hidden") or idx.get("sparse") or "partialFilterExpression" in idx:
                     continue
-                key_names = (
-                    tuple(keys.keys()) if hasattr(keys, "keys") else tuple(k for k, _ in keys)
-                )
-                if len(key_names) >= len(_REQUIRED_PREFIX) and key_names[:4] == _REQUIRED_PREFIX:
-                    matched = True
-                    break
-            self._index_verified = matched
-            return matched
+                keys = tuple(idx["key"].items())[: len(_REQUIRED_PREFIX)]
+                if tuple(key for key, _ in keys) == _REQUIRED_PREFIX and all(
+                    order in (1, -1) for _, order in keys
+                ):
+                    self._count_index = str(idx["name"])
+                    return self._count_index
+            return None
 
     def reset_index_cache(self) -> None:
         with self._index_lock:
-            self._index_verified = None
+            self._count_index = None
 
     def _compute_bounded_exact(
         self,
@@ -115,6 +116,7 @@ class CollectionCountService:
         project_id: str,
         collection_id: str,
         kind: str,
+        max_ms: int,
     ) -> dict[str, Any]:
         if not self._settings.collection_counts_enabled:
             return _count_bucket(
@@ -124,7 +126,9 @@ class CollectionCountService:
                 source="planner",
                 reason="COLLECTION_COUNTS_ENABLED is false",
             )
-        if not self.has_safe_count_index():
+        cache_key = self._cache.count_key(workspace_id, project_id, collection_id, kind)
+        index = self._safe_count_index()
+        if index is None:
             bucket = _count_bucket(
                 value=None,
                 accuracy="unavailable",
@@ -132,15 +136,11 @@ class CollectionCountService:
                 source="planner",
                 reason="No safe compound index covering tenant scope and deleted_at",
             )
-            self._cache.set_json(
-                self._cache.count_key(workspace_id, project_id, collection_id, kind),
-                bucket,
-                ttl_seconds=60,
-            )
+            self._cache_failure(cache_key, bucket)
             return bucket
 
         lock_key = self._cache.count_lock_key(workspace_id, project_id, collection_id, kind)
-        lock_token = self._cache.acquire_lock(lock_key, ttl_seconds=15)
+        lock_token = self._cache.acquire_lock(lock_key, ttl_seconds=max(15, max_ms // 1000 + 10))
         if lock_token is None:
             return _count_bucket(
                 value=None,
@@ -168,12 +168,8 @@ class CollectionCountService:
                 "collection_id": collection_id,
                 "deleted_at": None if kind == "active" else {"$ne": None},
             }
-            max_ms = self._settings.collection_count_max_time_ms
-            try:
-                count_val = int(self._records_col.count_documents(query, maxTimeMS=max_ms))
-            except TypeError:
-                # mongomock compatibility in unit/integration tests
-                count_val = int(self._records_col.count_documents(query))
+            with timeout(max_ms / 1000):
+                count_val = self._records_col.count_documents(query, hint=index, maxTimeMS=max_ms)
             now_iso = _utc_now_iso()
             bucket = _count_bucket(
                 value=count_val,
@@ -182,16 +178,18 @@ class CollectionCountService:
                 source="source_indexed",
             )
             self._cache.set_json(
-                self._cache.count_key(workspace_id, project_id, collection_id, kind),
+                cache_key,
                 {**bucket, "source": "cache"},
                 ttl_seconds=self._settings.collection_count_cache_ttl_seconds,
             )
             return bucket
-        except OperationFailure as exc:
-            max_ms = self._settings.collection_count_max_time_ms
+        except PyMongoError as exc:
+            if not exc.timeout:
+                # The hinted index can be replaced while the app is running.
+                self.reset_index_cache()
             reason = (
                 f"Source count exceeded {max_ms}ms budget"
-                if exc.code == 50
+                if exc.timeout
                 else f"Source count failed safely: {type(exc).__name__}"
             )
             bucket = _count_bucket(
@@ -201,23 +199,16 @@ class CollectionCountService:
                 source="planner",
                 reason=reason,
             )
-            self._cache.set_json(
-                self._cache.count_key(workspace_id, project_id, collection_id, kind),
-                bucket,
-                ttl_seconds=60,
-            )
+            self._cache_failure(cache_key, bucket)
             return bucket
-        except PyMongoError as exc:
-            return _count_bucket(
-                value=None,
-                accuracy="unavailable",
-                as_of=_utc_now_iso(),
-                source="planner",
-                reason=f"Source count failed safely: {type(exc).__name__}",
-            )
         finally:
             self._sem.release()
             self._cache.release_lock(lock_key, lock_token)
+
+    def _cache_failure(self, key: str, bucket: dict[str, Any]) -> None:
+        previous = self._cache.get_json(key)
+        if previous is None or previous.get("value") is None:
+            self._cache.set_json(key, bucket, ttl_seconds=60)
 
     def get_collection_count(
         self,
@@ -232,6 +223,10 @@ class CollectionCountService:
         )
         ws_id = col["workspace_id"]
         proj_id = col["project_id"]
+        max_ms = (
+            self._settings.collection_count_refresh_max_time_ms
+            if refresh else self._settings.collection_count_max_time_ms
+        )
 
         active_key = self._cache.count_key(ws_id, proj_id, collection_id, "active")
         cached_active = None if refresh else self._cache.get_json(active_key)
@@ -240,7 +235,8 @@ class CollectionCountService:
             active_bucket = cached_active
         else:
             active_bucket = self._compute_bounded_exact(
-                workspace_id=ws_id, project_id=proj_id, collection_id=collection_id, kind="active"
+                workspace_id=ws_id, project_id=proj_id, collection_id=collection_id,
+                kind="active", max_ms=max_ms,
             )
 
         trashed_bucket: dict[str, Any] | None = None
@@ -256,6 +252,7 @@ class CollectionCountService:
                     project_id=proj_id,
                     collection_id=collection_id,
                     kind="trashed",
+                    max_ms=max_ms,
                 )
 
         total_bucket: dict[str, Any] | None = None
@@ -274,11 +271,13 @@ class CollectionCountService:
                 source=active_bucket.get("source", "cache"),
             )
 
-        status = "ready"
-        if active_bucket.get("accuracy") == "pending":
-            status = "pending"
-        elif active_bucket.get("accuracy") == "unavailable":
+        accuracies = {active_bucket["accuracy"], (trashed_bucket or {}).get("accuracy")}
+        if "unavailable" in accuracies:
             status = "unavailable"
+        elif "pending" in accuracies:
+            status = "pending"
+        else:
+            status = "ready"
 
         return {
             "collection_id": collection_id,
@@ -385,13 +384,6 @@ class CollectionCountService:
         include_trash: bool = False,
     ) -> tuple[dict[str, Any], int]:
         """Explicitly refresh one collection count within strict concurrency bounds."""
-        if not self._settings.collection_counts_enabled:
-            return {
-                "collection_id": collection_id,
-                "status": "unavailable",
-                "reason": "Collection counts are disabled",
-            }, 503
-
         res = self.get_collection_count(
             actor, collection_id, include_trash=include_trash, refresh=True
         )
