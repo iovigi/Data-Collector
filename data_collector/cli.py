@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
+from pathlib import Path
 
 import click
 
@@ -66,6 +68,69 @@ def ensure_dashboard_indexes() -> None:
     finally:
         container.close()
     click.echo("Dashboard indexes verified.")
+
+
+@main.command("backup")
+@click.option("--mongodump", default="mongodump", show_default=True)
+@click.option("--fallback-directory", type=click.Path(path_type=Path), required=True)
+@click.option("--mongo-uri", default=None)
+@click.option("--database", default=None)
+@click.option("--retention-days", type=click.IntRange(1, 3650), default=None)
+def backup(
+    mongodump: str,
+    fallback_directory: Path,
+    mongo_uri: str | None,
+    database: str | None,
+    retention_days: int | None,
+) -> None:
+    """Create and publish a backup using the configured deployment destination."""
+    from data_collector.operations.backup import run_backup
+    from data_collector.operations.backup_policy import BackupPolicies
+
+    container = build_container(get_settings())
+    try:
+        cfg = container.settings
+        policies = BackupPolicies(
+            container.mongo.db,
+            default_path=cfg.backup_local_path,
+            default_days=retention_days
+            if retention_days is not None
+            else cfg.backup_retention_days,
+        )
+        env_file = os.environ.get("DC_ENV_FILE") or (".env" if Path(".env").is_file() else "")
+        result = run_backup(
+            cfg,
+            policies.get(),
+            policies.namespace(),
+            fallback_path=fallback_directory,
+            mongodump=mongodump,
+            mongo_uri=mongo_uri or cfg.mongodb_uri,
+            database=database or cfg.mongodb_db,
+            env_file=Path(env_file) if env_file else None,
+        )
+    except DomainError as exc:
+        raise click.ClickException(exc.message) from exc
+    except Exception as exc:
+        # Provider exceptions may contain credentials, request URLs, or account details.
+        raise click.ClickException(f"Backup failed ({type(exc).__name__})") from None
+    finally:
+        container.close()
+    click.echo(json.dumps({"archive": result[0], "expired_removed": result[1]}))
+
+
+@main.command("decrypt-backup")
+@click.argument("source", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.argument("destination", type=click.Path(dir_okay=False, path_type=Path))
+def decrypt_backup(source: Path, destination: Path) -> None:
+    """Verify and decrypt an encrypted backup into a ZIP."""
+    from data_collector.operations.backup import decrypt_backup as decrypt
+
+    try:
+        decrypt(source, destination)
+    except DomainError as exc:
+        raise click.ClickException(exc.message) from exc
+    except Exception as exc:
+        raise click.ClickException(f"Backup decryption failed ({type(exc).__name__})") from None
 
 
 @main.command("migrate-legacy")

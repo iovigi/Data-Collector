@@ -15,6 +15,8 @@ from data_collector.infrastructure.oauth import WRITE_OAUTH_SCOPES
 SCOPE_WORDS: dict[str, str] = {
     "workspace:read": "See the workspace and its projects",
     "collection:read": "See collections, their fields and schemas",
+    "collection:manage": "Create and manage projects and collections",
+    "sources:manage": "Configure data sources and connect them to collections",
     "records:read": "Read records and run counts, breakdowns and charts",
     "records:write": "Create and change records",
     "records:delete": "Delete records (each delete needs a separate confirmation step)",

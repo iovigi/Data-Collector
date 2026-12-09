@@ -64,6 +64,42 @@ def _parse_tool_result(res) -> dict:
     raise AssertionError(f"Unexpected tool result: {res!r}")
 
 
+async def test_mcp_management_reuses_rest_validation_and_workspace_policy(mcp_ctx):
+    from data_collector.domain.identities import Scope
+
+    container, alice_id, bob_id, ws_id, proj_id, _ = mcp_ctx
+    mcp = build_mcp_server(container)
+    args = {"project_id": proj_id, "slug": "automation", "json_schema": {"type": "object"}}
+
+    def caller(identity, *, writes=True, workspace=ws_id):
+        return Actor(
+            principal_id=identity, principal_type=PrincipalType.API_KEY, workspace_id=workspace,
+            scopes=frozenset({Scope.COLLECTION_MANAGE, Scope.COLLECTION_READ}),
+            is_mcp=True, mcp_allow_writes=writes,
+        )
+
+    set_mcp_actor(caller(alice_id, writes=False))
+    assert not _parse_tool_result(await mcp.call_tool("dc_create_collection", args))["ok"]
+    set_mcp_actor(caller(bob_id))
+    assert not _parse_tool_result(await mcp.call_tool("dc_create_collection", args))["ok"]
+    set_mcp_actor(caller(alice_id))
+    invalid = _parse_tool_result(
+        await mcp.call_tool("dc_create_collection", {**args, "slug": "NOT VALID"})
+    )
+    assert not invalid["ok"]
+    created = _parse_tool_result(await mcp.call_tool("dc_create_collection", args))
+    assert created["ok"] and created["status"] == 201
+    cid = created["result"]["id"]
+    updated = _parse_tool_result(await mcp.call_tool("dc_manage", {
+        "method": "PATCH", "path": f"collections/{cid}", "body": {"retention_days": 10},
+    }))
+    assert updated["ok"] and updated["result"]["retention_days"] == 10
+    denied = _parse_tool_result(await mcp.call_tool("dc_manage", {
+        "method": "GET", "path": "deployment/backup",
+    }))
+    assert not denied["ok"]
+
+
 async def test_mcp_tool_discovery_and_read_only_enforcement(mcp_ctx):
     container, alice_id, bob_id, ws_id, proj_id, cid = mcp_ctx
     mcp = build_mcp_server(container)
@@ -247,7 +283,7 @@ def test_mcp_response_size_cap():
 
 
 async def test_mcp_source_settings_require_explicit_scope(mcp_ctx, tmp_path):
-    container, owner, _, wid, _, _ = mcp_ctx
+    container, owner, _, wid, _, cid = mcp_ctx
     container.data_sources.registry.path = tmp_path / "mcp-sources.sqlite"
     container.data_sources.registry.settings.collection_source_file_root = str(tmp_path / "files")
     mcp = build_mcp_server(container)
@@ -297,6 +333,13 @@ async def test_mcp_source_settings_require_explicit_scope(mcp_ctx, tmp_path):
     assert made["ok"] and made["bytes"] == 10
     rows = _parse_tool_result(await mcp.call_tool("dc_source_rows", args))
     assert rows["items"] == [{"name": "Test"}]
+
+    binding = {"collection_id": cid, "source_id": "file"}
+    denied = _parse_tool_result(await mcp.call_tool("dc_select_collection_source", binding))
+    assert denied["error"]["code"] == "FORBIDDEN"
+    set_mcp_actor(caller(scopes | {Scope.COLLECTION_MANAGE}, True))
+    selected = _parse_tool_result(await mcp.call_tool("dc_select_collection_source", binding))
+    assert selected["ok"] and selected["result"]["id"] == "file"
 
 
 async def test_mcp_index_changes_require_source_permission_and_allow_preview(mcp_ctx, monkeypatch):

@@ -1,5 +1,7 @@
 # Production Deployment, Storage & Backup Guide
 
+See [deployment backups](backup.md) for the scheduled runner, off-site destinations and retention policy.
+
 ## Topology
 - `api` (`dc-api`): Flask REST API v1 on internal port `8000`.
 - `mcp-http` (`dc-mcp-http`): Streamable HTTP MCP + OAuth 2.1 on internal port `8001`.

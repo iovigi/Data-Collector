@@ -22,11 +22,13 @@ from data_collector.domain.exceptions import AuthenticationError, BadRequestErro
 from data_collector.domain.identities import Actor, PrincipalType, Scope
 from data_collector.infrastructure.crypto import hash_token
 
-# Scopes an OAuth (MCP) client can be granted. Admin-only scopes (keys, members, audit,
-# collection management/deletion) are never issued to OAuth clients.
+# Scopes an OAuth (MCP) client can be granted. Workspace administration, audit and
+# permanent collection deletion use separate management paths.
 MCP_OAUTH_SCOPES: list[str] = [
     "workspace:read",
     "collection:read",
+    "collection:manage",
+    "sources:manage",
     "records:read",
     "records:write",
     "records:delete",
@@ -37,7 +39,10 @@ MCP_OAUTH_SCOPES: list[str] = [
 SUPPORTED_OAUTH_SCOPES: frozenset[str] = frozenset(MCP_OAUTH_SCOPES)
 DEFAULT_CLIENT_SCOPES: list[str] = ["workspace:read", "collection:read", "records:read"]
 WRITE_OAUTH_SCOPES: frozenset[str] = frozenset(
-    {"records:write", "records:delete", "jobs:create", "sources:manage"}
+    {
+        "records:write", "records:delete", "jobs:create", "sources:manage",
+        "collection:manage", "workspace:manage",
+    }
 )
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 GRANT_LAST_USED_THROTTLE = timedelta(seconds=60)

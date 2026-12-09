@@ -127,11 +127,15 @@ export function TokensCard({
   writesEnabled,
   onCreated,
   canManageSources = false,
+  managementScopes = [],
+  canReadAudit = false,
   canExport = false,
 }: {
   wid: string;
   writesEnabled: boolean;
   canManageSources?: boolean;
+  managementScopes?: string[];
+  canReadAudit?: boolean;
   canExport?: boolean;
   onCreated: (token: string) => void;
 }) {
@@ -141,6 +145,8 @@ export function TokensCard({
   const [allowWrites, setAllowWrites] = useState(false);
   const [allowExport, setAllowExport] = useState(false);
   const [manageSources, setManageSources] = useState(false);
+  const [manageWorkspace, setManageWorkspace] = useState(false);
+  const [readAudit, setReadAudit] = useState(false);
   const [fresh, setFresh] = useState<McpToken | null>(null);
 
   const tokens = useQuery({
@@ -160,6 +166,8 @@ export function TokensCard({
             ...(allowExport && canExport ? ["export:read", "jobs:read"] : []),
             ...(allowWrites && writesEnabled ? ["records:write"] : []),
             ...(manageSources && writesEnabled && canManageSources ? ["sources:manage"] : []),
+            ...(manageWorkspace && writesEnabled ? managementScopes : []),
+            ...(readAudit && canReadAudit ? ["audit:read"] : []),
           ],
         },
       }),
@@ -218,6 +226,20 @@ export function TokensCard({
             <input type="checkbox" disabled={!writesEnabled} checked={manageSources}
               onChange={(event) => setManageSources(event.target.checked)} />
             Manage data sources
+          </label>
+        )}
+        {managementScopes.length > 0 && (
+          <label className="flex items-center gap-2 pb-2 text-sm">
+            <input type="checkbox" disabled={!writesEnabled} checked={manageWorkspace}
+              onChange={(event) => setManageWorkspace(event.target.checked)} />
+            Manage projects, collections and workspace settings
+          </label>
+        )}
+        {canReadAudit && (
+          <label className="flex items-center gap-2 pb-2 text-sm">
+            <input type="checkbox" checked={readAudit}
+              onChange={(event) => setReadAudit(event.target.checked)} />
+            Read workspace audit logs
           </label>
         )}
         {canExport && (
@@ -383,6 +405,9 @@ export default function McpConnectionsPage() {
           </div>
           <TokensCard wid={wid} writesEnabled={info.data.writes_enabled} onCreated={setToken}
             canManageSources={caps.data?.scopes?.includes("sources:manage")}
+            managementScopes={["collection:manage", "workspace:manage"]
+              .filter((scope) => caps.data?.scopes?.includes(scope))}
+            canReadAudit={caps.data?.scopes?.includes("audit:read")}
             canExport={caps.data?.features.can_export} />
           <GrantsCard wid={wid} showOwner={caps.data?.features.can_manage_all_mcp_connections ?? false} />
         </div>

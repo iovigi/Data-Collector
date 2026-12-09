@@ -234,6 +234,7 @@ cmd /c "robocopy `"$RepoPath\data_collector`" `"$rel\app\data_collector`" /E /NF
 if ($LASTEXITCODE -ge 8) { throw 'copy of data_collector failed' }
 New-Item -ItemType Directory -Force "$rel\app\deploy\iis" | Out-Null
 Copy-Item "$RepoPath\deploy\__init__.py" "$rel\app\deploy\" ; Copy-Item "$RepoPath\deploy\iis\__init__.py", "$RepoPath\deploy\iis\wsgi.py", "$RepoPath\deploy\iis\web.config.template" "$rel\app\deploy\iis\"
+Copy-Item "$RepoPath\deploy\iis\Backup-DataCollector.ps1" "$rel\app\deploy\iis\"
 @{ release = $relName; commit = $sha; built_at = (Get-Date).ToString('o'); dirty = [bool]$dirty } | ConvertTo-Json | Set-Content "$rel\RELEASE.json" -Encoding ASCII
 
 Step 'Virtual environment'

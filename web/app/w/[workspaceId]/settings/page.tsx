@@ -3,6 +3,7 @@ import { useParams } from "@/lib/router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api/client";
 import type { Workspace, WorkspaceCapabilities } from "@/lib/api/types";
+import { BackupSettingsCard } from "@/components/BackupSettingsCard";
 import { AppShell } from "@/components/layout/AppShell";
 import { useToast } from "@/components/providers";
 import {
@@ -105,6 +106,8 @@ export default function WorkspaceSettingsPage() {
               )}
             </form>
           </Card>
+
+          <BackupSettingsCard />
 
           {canManage && (
             <Card className="border-l-4 border-l-[hsl(var(--destructive))]">

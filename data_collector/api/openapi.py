@@ -45,8 +45,10 @@ from data_collector.domain.pipelines import (
     SchemaOperation,
 )
 from data_collector.domain.source_indexes import IndexChange, IndexDefinition, IndexKey
+from data_collector.operations.backup_policy import BackupPolicy
 
 _MODELS: list[type[BaseModel]] = [
+    BackupPolicy,
     ChangePasswordRequest,
     IssuePasswordResetRequest,
     LoginRequest,
@@ -88,6 +90,7 @@ _ENDPOINT_BODY_MAP: dict[str, str] = {
     "api_v1.data_sources_v1.put_source_file": "SourceFileRequest",
     "api_v1.data_sources_v1.change_source_index": "IndexChange",
     "api_v1.data_sources_v1.change_deployment_mongo": "MongoSettingsRequest",
+    "api_v1.data_sources_v1.change_deployment_backup": "BackupPolicy",
     "api_v1.data_sources_v1.change_deployment_mcp": "McpResponseSettingsRequest",
     "api_v1.pipelines_v1.create_pipeline": "PipelineDefinition",
     "api_v1.pipelines_v1.submit_pipeline": "PipelineRunRequest",

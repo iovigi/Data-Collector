@@ -80,6 +80,27 @@ def _unsafe_headers(client) -> dict[str, str]:
     return {"Origin": ORIGIN, "X-CSRF-Token": _csrf(client)}
 
 
+def test_backup_policy_requires_deployment_admin_and_persists(bff):
+    app, container, _ = bff
+    path = "/api/backend/deployment/backup"
+    client = app.test_client()
+    assert _login(client).status_code == 200
+    assert client.get(path).status_code == 403
+    assert client.put(path, json={}, headers=_unsafe_headers(client)).status_code == 403
+
+    container.mongo.db.users.update_one(
+        {"email": "bob@example.com"}, {"$set": {"is_superadmin": True}}
+    )
+    admin = app.test_client()
+    assert _login(admin, "bob@example.com").status_code == 200
+    assert admin.get(path).get_json()["retention_days"] == 14
+    policy = {"provider": "azure_blob", "azure_container": "backups", "retention_days": 90}
+    saved = admin.put(path, json=policy, headers=_unsafe_headers(admin))
+    assert saved.status_code == 200
+    assert admin.get(path).get_json() == saved.get_json()
+    assert saved.get_json()["retention_days"] == 90
+
+
 # ------------------------------------------------------------------ login / session
 
 

@@ -10,7 +10,11 @@ from typing import Any
 from flask import Flask, Response, current_app, g, request
 
 from data_collector.container import Container
-from data_collector.domain.exceptions import AuthenticationError, PayloadTooLargeError
+from data_collector.domain.exceptions import (
+    AuthenticationError,
+    AuthorizationError,
+    PayloadTooLargeError,
+)
 from data_collector.domain.identities import Actor
 from data_collector.domain.policies import authorized_workspaces
 from data_collector.infrastructure.logging import set_request_context
@@ -89,6 +93,9 @@ def register_middleware(app: Flask, container: Container) -> None:
             authorized_workspaces.reset(token)
 
 
+MCP_ACTOR_ENV = "dc.internal.mcp_actor"
+
+
 def require_auth(
     *, is_mutation: bool = False
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
@@ -101,7 +108,10 @@ def require_auth(
             auth_header = request.headers.get("Authorization", "")
             api_key_header = request.headers.get("X-API-Key", "")
 
-            if auth_header.startswith("Bearer "):
+            internal_actor = request.environ.get(MCP_ACTOR_ENV)
+            if isinstance(internal_actor, Actor) and internal_actor.is_mcp:
+                actor = internal_actor
+            elif auth_header.startswith("Bearer "):
                 token = auth_header[7:].strip()
                 actor = container.auth_service.authenticate_bearer(token)
             elif api_key_header:
@@ -109,6 +119,8 @@ def require_auth(
             else:
                 raise AuthenticationError("Missing Bearer token or X-API-Key")
 
+            if is_mutation and actor.is_mcp and not actor.mcp_allow_writes:
+                raise AuthorizationError("MCP writes are disabled")
             g.actor = actor
             request.environ["dc.is_mutation"] = is_mutation
             limit = (

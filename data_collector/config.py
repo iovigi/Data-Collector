@@ -91,6 +91,10 @@ class Settings(BaseSettings):
     analytics_max_time_ms: int = Field(default=15000, ge=100, le=60000)
     soft_delete_retention_days: int = Field(default=30, ge=1)
 
+    # Deployment backup defaults. Admin settings can override these.
+    backup_local_path: str = ""
+    backup_retention_days: int = Field(default=14, ge=1, le=3650)
+
     # Storage & Exports
     storage_dir: str = Field(default="./var/storage")
     export_sync_max_records: int = Field(default=1000, ge=1)

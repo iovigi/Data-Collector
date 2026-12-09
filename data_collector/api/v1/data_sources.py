@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from data_collector.api.middleware import get_container, get_current_actor, require_auth
 from data_collector.domain.exceptions import BadRequestError
 from data_collector.domain.source_indexes import IndexChange
+from data_collector.operations.backup_policy import BackupPolicies, BackupPolicy
 
 data_sources_bp = Blueprint("data_sources_v1", __name__)
 _SOURCE = "/workspaces/<wid>/sources/<sid>"
@@ -155,8 +156,44 @@ def change_deployment_mcp() -> ResponseReturnValue:
     dto = McpResponseSettingsRequest.model_validate(_body())
     result = container.mcp_response_settings.set(dto.max_output_bytes)
     container.audit_service.record(
-        tenant=None, actor_id=actor.principal_id, action="deployment.mcp_configure",
-        target="deployment:mcp", decision="allow",
+        tenant=None,
+        actor_id=actor.principal_id,
+        action="deployment.mcp_configure",
+        target="deployment:mcp",
+        decision="allow",
         metadata={"max_output_bytes": dto.max_output_bytes},
     )
     return jsonify(result)
+
+
+@data_sources_bp.get("/deployment/backup")
+@require_auth(is_mutation=False)
+def deployment_backup_status() -> ResponseReturnValue:
+    container = get_container()
+    container.data_sources.require_superadmin(get_current_actor())
+    cfg = container.settings
+    store = BackupPolicies(
+        container.mongo.db,
+        default_path=cfg.backup_local_path,
+        default_days=cfg.backup_retention_days,
+    )
+    return jsonify(store.get().model_dump())
+
+
+@data_sources_bp.put("/deployment/backup")
+@require_auth(is_mutation=True)
+def change_deployment_backup() -> ResponseReturnValue:
+    container = get_container()
+    actor = get_current_actor()
+    container.data_sources.require_superadmin(actor)
+    policy = BackupPolicy.model_validate(_body())
+    BackupPolicies(container.mongo.db).save(policy)
+    container.audit_service.record(
+        tenant=None,
+        actor_id=actor.principal_id,
+        action="deployment.backup_configure",
+        target="deployment:backup",
+        decision="allow",
+        metadata={"provider": policy.provider, "retention_days": policy.retention_days},
+    )
+    return jsonify(policy.model_dump())

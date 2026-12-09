@@ -25,6 +25,7 @@ from data_collector.infrastructure.crypto import sign_intent_token, verify_inten
 from data_collector.infrastructure.metrics import MCP_TOOL_CALLS
 from data_collector.mcp.auth import get_mcp_actor
 from data_collector.mcp.contracts import cap_tool_response, map_domain_error
+from data_collector.mcp.management import Management
 from data_collector.services.record_service import filterable_fields_for_collection
 
 SERVER_INSTRUCTIONS = """\
@@ -141,6 +142,60 @@ def build_mcp_server(
             mapped = map_domain_error(exc)
             _audit_call(tool_name, "deny", args, str(mapped["error"]["code"]))
             return mapped
+
+    management = Management()
+
+    @mcp.tool()
+    async def dc_manage(
+        method: str, path: str, body: dict[str, Any] | None = None,
+        query: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Run an authorized UI management operation using a relative REST v1 path.
+
+        Use a workspace management token. Examples: POST workspaces/{id}/projects,
+        POST projects/{id}/collections, PUT workspaces/{id}/sources/{source_id},
+        PUT collections/{id}/source, and POST workspaces/{id}/pipelines.
+        The same REST authorization and request schemas apply.
+        """
+        return await run_in_threadpool(
+            _run, "dc_manage",
+            lambda: management.request(container, get_mcp_actor(), method, path, body, query),
+        )
+
+    @mcp.tool()
+    async def dc_create_collection(
+        project_id: str, slug: str, json_schema: dict[str, Any] | None = None,
+        searchable_fields: list[str] | None = None, sortable_fields: list[str] | None = None,
+        retention_days: int = 30,
+    ) -> dict[str, Any]:
+        """Create a collection in an authorized project. Requires collection:manage."""
+        body = {
+            "slug": slug, "json_schema": json_schema or {},
+            "searchable_fields": searchable_fields or [], "retention_days": retention_days,
+        }
+        if sortable_fields is not None:
+            body["sortable_fields"] = sortable_fields
+        return await run_in_threadpool(
+            _run, "dc_create_collection",
+            lambda: management.request(
+                container, get_mcp_actor(), "POST", f"projects/{project_id}/collections", body,
+            ),
+            project_id=project_id,
+        )
+
+    @mcp.tool()
+    async def dc_select_collection_source(
+        collection_id: str, source_id: str | None,
+    ) -> dict[str, Any]:
+        """Connect a configured database or file source to a collection, or clear the selection."""
+        return await run_in_threadpool(
+            _run, "dc_select_collection_source",
+            lambda: management.request(
+                container, get_mcp_actor(), "PUT", f"collections/{collection_id}/source",
+                {"source_id": source_id},
+            ),
+            collection_id=collection_id,
+        )
 
     @mcp.tool()
     def dc_list_workspaces(limit: int = 25, cursor: str | None = None) -> dict[str, Any]:
@@ -667,7 +722,7 @@ def build_mcp_server(
         definition: dict[str, Any],
         credentials: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        """Save encrypted source settings. Use collection management rights and MCP writes."""
+        """Save encrypted source settings. Requires sources:manage and MCP writes."""
         return _run(
             "dc_save_source",
             lambda: {

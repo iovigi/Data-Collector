@@ -57,6 +57,32 @@ changes (and the server allows writes), and is capped by your role.
   and should not double as AI credentials. (`X-API-Key` on `/mcp` is still accepted for
   existing setups.)
 
+## Managing projects, collections and sources
+
+Enable `MCP_ALLOW_WRITES` and grant the client the scopes it needs. `collection:manage`
+covers projects and collections. `sources:manage` covers source configuration. Use a
+workspace MCP token with `workspace:manage` for workspace operations, and add
+`audit:read` to read audit logs. The caller's role still applies. OAuth clients can
+request collection and source scopes during consent.
+
+1. Find the workspace and project IDs with `dc_list_workspaces` and `dc_list_projects`.
+2. Use `dc_create_collection` with the project ID, a slug and an optional JSON schema.
+3. Use `dc_list_sources` and `dc_save_source` to configure a source. Use `dc_create_source_file` to upload file content. External hosts and paths follow the server's [source policy](../operations/DYNAMIC_SOURCES.md).
+4. Use `dc_select_collection_source` with the collection and source IDs. Pass `null` as `source_id` to return to the collection's internal storage.
+
+`dc_manage` accepts `method`, `path`, and optional `body` and `query`. The path is
+relative to `/api/v1` and uses resource IDs. This example lists workspace webhooks.
+
+```json
+{"method":"GET","path":"workspaces/507f1f77bcf86cd799439011/webhooks"}
+```
+
+REST integrations can call the corresponding endpoints directly. The deployment's
+`GET /api/v1/openapi.json` describes available routes and request bodies. Account
+recovery, credential issuance, deployment settings and permanent collection deletion
+use their existing administrator workflows. Record deletion on MCP uses the dedicated
+confirmation tools. Use the dedicated MCP download tools for binary content.
+
 ## Asking analytical questions
 
 The server's instructions teach models this workflow:

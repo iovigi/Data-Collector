@@ -52,7 +52,10 @@ def generate_mcp_token() -> tuple[str, str, str]:
     return plaintext, prefix, hash_token(plaintext)
 
 
-MCP_TOKEN_SCOPES = [*MCP_OAUTH_SCOPES, Scope.SOURCES_MANAGE.value]
+MCP_TOKEN_SCOPES = [
+    *MCP_OAUTH_SCOPES,
+    Scope.WORKSPACE_MANAGE.value, Scope.AUDIT_READ.value,
+]
 
 
 class McpAccessService:
