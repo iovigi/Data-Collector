@@ -10,6 +10,7 @@ from data_collector.api.schemas import (
     BatchCreateRecordsRequest,
     CreateRecordRequest,
     DeleteRecordRequest,
+    RecordsExistRequest,
     SearchRecordsRequest,
     UpdateRecordRequest,
 )
@@ -73,6 +74,16 @@ def search_records(cid: str) -> ResponseReturnValue:
         cursor=dto.cursor,
     )
     return jsonify(res), 200
+
+
+@records_bp.post("/collections/<cid>/records/exists")
+@require_auth(is_mutation=False)
+def records_exist(cid: str) -> ResponseReturnValue:
+    """Which producer keys are already stored: {"key", "existing": [...]}."""
+    actor = get_current_actor()
+    dto = RecordsExistRequest.model_validate(_json_body())
+    existing = get_container().record_service.existing_keys(actor, cid, dto.key, dto.values)
+    return jsonify({"key": dto.key, "existing": existing}), 200
 
 
 @records_bp.get("/collections/<cid>/records/<rid>")

@@ -57,6 +57,18 @@ class MongoManager:
             ]
         )
         db.jobs.create_index([("workspace_id", ASCENDING), ("_id", DESCENDING)])
+        # Producer identity (the ingestion contract's dc_event.source_key): the
+        # exists lookup asks for up to 500 keys at once, which without this is a
+        # scan of the whole collection. Partial, so records without it cost nothing.
+        db.records.create_index(
+            [
+                ("workspace_id", ASCENDING),
+                ("collection_id", ASCENDING),
+                ("data.dc_event.source_key", ASCENDING),
+            ],
+            name="records_dc_source_key",
+            partialFilterExpression={"data.dc_event.source_key": {"$exists": True}},
+        )
 
     def ensure_indexes(self) -> None:
         """Create mandatory internal and tenant-scoped compound indexes."""

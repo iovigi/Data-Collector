@@ -35,6 +35,36 @@ class RecordRepository:
             "collection_id": collection_id,
         }
 
+    def existing_values(
+        self,
+        *,
+        workspace_id: str,
+        project_id: str,
+        collection_id: str,
+        field: str,
+        values: list[str],
+        max_time_ms: int = 5000,
+    ) -> list[str]:
+        """Which of `values` an active record holds at data.<field>."""
+        path = f"data.{field}"
+        query = {
+            **self._scope(workspace_id, project_id, collection_id),
+            "deleted_at": None,
+            path: {"$in": values},
+        }
+        cur = self._col.find(query, {path: 1})
+        with contextlib.suppress(TypeError, NotImplementedError):
+            cur = cur.max_time_ms(max_time_ms)
+        found: set[str] = set()
+        with contextlib.closing(cur):
+            for row in cur:
+                value: Any = row.get("data") or {}
+                for segment in field.split("."):
+                    value = value.get(segment) if isinstance(value, dict) else None
+                if isinstance(value, str):
+                    found.add(value)
+        return [value for value in values if value in found]
+
     def insert_one(
         self,
         *,

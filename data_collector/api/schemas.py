@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -68,6 +68,14 @@ class CreateRecordRequest(BaseModel):
 
 class BatchCreateRecordsRequest(BaseModel):
     items: list[dict[str, Any]] = Field(min_length=1)
+
+
+class RecordsExistRequest(BaseModel):
+    """Which of these producer keys the collection already holds. Only the
+    ingestion contract's key is indexed for this, so it is the only one."""
+
+    key: Literal["dc_event.source_key"] = "dc_event.source_key"
+    values: list[str] = Field(min_length=1, max_length=500)
 
 
 class UpdateRecordRequest(BaseModel):

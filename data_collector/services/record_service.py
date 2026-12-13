@@ -186,6 +186,25 @@ class RecordService:
         )
         return rec, False
 
+    def existing_keys(
+        self, actor: Actor, collection_id: str, key: str, values: list[str]
+    ) -> list[str]:
+        """The values of `key` that an active record of the collection holds,
+        so a producer can leave out what was delivered before."""
+        col = self._collections.get_collection(
+            actor, collection_id, required_scope=Scope.RECORDS_READ
+        )
+        unique = list(dict.fromkeys(value for value in values if value))
+        if not unique:
+            return []
+        return self._records.existing_values(
+            workspace_id=col["workspace_id"],
+            project_id=col["project_id"],
+            collection_id=collection_id,
+            field=key,
+            values=unique,
+        )
+
     def batch_create(
         self,
         actor: Actor,

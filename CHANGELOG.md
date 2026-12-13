@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- **Records exist lookup**: `POST /api/v1/collections/{cid}/records/exists` with `{"key": "dc_event.source_key", "values": [...]}` (up to 500) answers `{"key", "existing": [...]}`: which producer keys an active record already holds, so a producer leaves out what it delivered before. Needs `records:read`. Backed by a new partial index `records_dc_source_key` on `(workspace_id, collection_id, data.dc_event.source_key)`, which `data-collector ensure-dashboard-indexes` (run by the IIS deploy) creates; before it exists, the same lookup is a collection scan and times out on a large collection.
+
 ## 2.0.0rc2 (2026-11-23 — Final Security & MCP Readiness)
 - **SEC-01**: Enforced durable `OAUTH_RSA_PRIVATE_KEY_PEM` (>=2048-bit) in production `builtin` OAuth mode and `https://` `OAUTH_JWKS_URL` in `external` mode.
 - **SEC-02 / SEC-05**: Added OAuth consent screen (`Approve`/`Deny`), signed `HttpOnly` CSRF cookie, strict client scope intersection, PKCE validation prior to atomic code consumption, and signature-verified `client_id`-bound token revocation.
