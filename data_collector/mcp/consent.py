@@ -17,6 +17,8 @@ SCOPE_WORDS: dict[str, str] = {
     "collection:read": "See collections, their fields and schemas",
     "collection:manage": "Create and manage projects and collections",
     "sources:manage": "Configure data sources and connect them to collections",
+    "indexes:read": "Inspect MongoDB indexes and record query plans",
+    "indexes:manage": "Create or drop collection indexes after explicit confirmation",
     "records:read": "Read records and run counts, breakdowns and charts",
     "records:write": "Create and change records",
     "records:delete": "Delete records (each delete needs a separate confirmation step)",

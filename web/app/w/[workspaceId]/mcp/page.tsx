@@ -127,6 +127,8 @@ export function TokensCard({
   writesEnabled,
   onCreated,
   canManageSources = false,
+  canReadIndexes = false,
+  canManageIndexes = false,
   managementScopes = [],
   canReadAudit = false,
   canExport = false,
@@ -134,6 +136,8 @@ export function TokensCard({
   wid: string;
   writesEnabled: boolean;
   canManageSources?: boolean;
+  canReadIndexes?: boolean;
+  canManageIndexes?: boolean;
   managementScopes?: string[];
   canReadAudit?: boolean;
   canExport?: boolean;
@@ -145,6 +149,8 @@ export function TokensCard({
   const [allowWrites, setAllowWrites] = useState(false);
   const [allowExport, setAllowExport] = useState(false);
   const [manageSources, setManageSources] = useState(false);
+  const [readIndexes, setReadIndexes] = useState(false);
+  const [manageIndexes, setManageIndexes] = useState(false);
   const [manageWorkspace, setManageWorkspace] = useState(false);
   const [readAudit, setReadAudit] = useState(false);
   const [fresh, setFresh] = useState<McpToken | null>(null);
@@ -165,6 +171,8 @@ export function TokensCard({
             "records:read",
             ...(allowExport && canExport ? ["export:read", "jobs:read"] : []),
             ...(allowWrites && writesEnabled ? ["records:write"] : []),
+            ...((readIndexes || manageIndexes) && canReadIndexes ? ["indexes:read"] : []),
+            ...(manageIndexes && writesEnabled && canManageIndexes ? ["indexes:manage"] : []),
             ...(manageSources && writesEnabled && canManageSources ? ["sources:manage"] : []),
             ...(manageWorkspace && writesEnabled ? managementScopes : []),
             ...(readAudit && canReadAudit ? ["audit:read"] : []),
@@ -226,6 +234,20 @@ export function TokensCard({
             <input type="checkbox" disabled={!writesEnabled} checked={manageSources}
               onChange={(event) => setManageSources(event.target.checked)} />
             Manage data sources
+          </label>
+        )}
+        {canReadIndexes && (
+          <label className="flex items-center gap-2 pb-2 text-sm">
+            <input type="checkbox" checked={readIndexes || manageIndexes} disabled={manageIndexes}
+              onChange={(event) => setReadIndexes(event.target.checked)} />
+            Inspect MongoDB indexes
+          </label>
+        )}
+        {canManageIndexes && (
+          <label className="flex items-center gap-2 pb-2 text-sm">
+            <input type="checkbox" disabled={!writesEnabled} checked={manageIndexes}
+              onChange={(event) => setManageIndexes(event.target.checked)} />
+            Manage MongoDB indexes
           </label>
         )}
         {managementScopes.length > 0 && (
@@ -404,6 +426,8 @@ export default function McpConnectionsPage() {
             ))}
           </div>
           <TokensCard wid={wid} writesEnabled={info.data.writes_enabled} onCreated={setToken}
+            canReadIndexes={caps.data?.scopes?.includes("indexes:read")}
+            canManageIndexes={caps.data?.scopes?.includes("indexes:manage")}
             canManageSources={caps.data?.scopes?.includes("sources:manage")}
             managementScopes={["collection:manage", "workspace:manage"]
               .filter((scope) => caps.data?.scopes?.includes(scope))}

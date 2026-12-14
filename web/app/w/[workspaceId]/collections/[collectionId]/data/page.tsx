@@ -1140,6 +1140,12 @@ function DataExplorer({
         >
           Schema (v{colQuery.data?.schema_version ?? 1})
         </Link>
+        {capsQuery.data?.scopes?.includes("indexes:read") && (
+          <Link href={`/w/${wid}/collections/${cid}/indexes`}
+            className="inline-flex h-8 items-center rounded-md border border-[hsl(var(--border))] px-3 text-xs font-medium hover:bg-[hsl(var(--muted))]">
+            Index Management
+          </Link>
+        )}
         {(canImport || canDeleteCollection) && (
           <div
             className="relative"

@@ -371,6 +371,7 @@ def test_two_step_consent_binds_workspace_and_is_read_only(env):
         "workspace:read",
         "collection:read",
         "records:read",
+        "indexes:read",
         "jobs:read",
         "export:read",
     }
@@ -378,11 +379,22 @@ def test_two_step_consent_binds_workspace_and_is_read_only(env):
         _mcp(
             env["mcp"],
             {"Authorization": f"Bearer {t['access_token']}"},
-            [("dc_list_workspaces", {}), ("dc_list_projects", {"workspace_id": env["wid2"]})],
+            [
+                ("dc_list_workspaces", {}),
+                ("dc_list_projects", {"workspace_id": env["wid2"]}),
+                ("dc_list_indexes", {"collection_id": env["cid"]}),
+                ("dc_create_index", {
+                    "collection_id": env["cid"],
+                    "keys": [{"field": "created_at", "direction": "desc"}],
+                }),
+            ],
         )
     )
     assert [w["id"] for w in out["dc_list_workspaces"]["items"]] == [env["wid"]]
     assert out["dc_list_projects"]["ok"] is False  # other workspace of the same user
+
+    assert out["dc_list_indexes"]["ok"]
+    assert out["dc_create_index"]["error"]["code"] == "FORBIDDEN"
 
 
 def test_grants_list_last_use_audit_and_revoke(env):

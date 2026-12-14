@@ -37,7 +37,7 @@ def validate_field_name(field: str, allowed_fields: set[str] | None = None) -> s
         raise ValidationError(
             "Invalid field name", details=[{"path": "field", "reason": "invalid"}]
         )
-    if "$" in field or "\x00" in field or not _FIELD_RE.match(field):
+    if "$" in field or "\x00" in field or not _FIELD_RE.fullmatch(field):
         raise ValidationError(
             "Field name contains disallowed characters",
             details=[{"path": field, "reason": "disallowed syntax"}],
@@ -100,7 +100,7 @@ def _coerce_scalar(field: str, val: Any) -> Any:
     return val
 
 
-def _to_mongo_field(field: str) -> str:
+def mongo_field_name(field: str) -> str:
     if field == "id":
         return "_id"
     if field in BUILTIN_METADATA_FIELDS:
@@ -157,11 +157,12 @@ def compile_filter(
         op = cur.get("op")
         if not isinstance(field, str) or not isinstance(op, str):
             raise ValidationError("Predicate requires 'field' and 'op'")
+        op = op.lower()
         if op not in ALLOWED_OPS:
             raise ValidationError(f"Operator '{op}' is not allowed")
 
         validate_field_name(field, allowed_fields)
-        mongo_field = _to_mongo_field(field)
+        mongo_field = mongo_field_name(field)
         val = cur.get("value")
 
         if isinstance(val, dict) and any(str(k).startswith("$") for k in val):
@@ -237,7 +238,7 @@ def iter_filter_predicates(node: dict[str, Any] | None) -> list[tuple[str, str, 
         field = cur.get("field")
         op = cur.get("op")
         if isinstance(field, str) and isinstance(op, str):
-            out.append((field, op, cur.get("value")))
+            out.append((field, op.lower(), cur.get("value")))
 
     _walk(node)
     return out
@@ -359,9 +360,15 @@ def decode_cursor(
     if payload.get("vt") == "dt" and isinstance(sort_val, str):
         sort_val = datetime.fromisoformat(sort_val.replace("Z", "+00:00"))
 
-    return {
+    boundary: dict[str, Any] = {
         "$or": [
             {sort_field: {cmp_op: sort_val}},
             {sort_field: sort_val, "_id": {cmp_op: last_oid}},
         ]
     }
+    if sort_field in DATETIME_METADATA_FIELDS and isinstance(sort_val, datetime):
+        # Let the planner seek to the page timestamp for every IN interval. The
+        # precise tuple predicate above still decides which IDs at that time qualify.
+        inclusive = "$gte" if sort_direction >= 0 else "$lte"
+        boundary[sort_field] = {inclusive: sort_val}
+    return boundary

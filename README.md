@@ -50,6 +50,10 @@ The API, MCP server, and worker share the SQLite file at `<STORAGE_DIR>/.data-so
 
 On the first start with no saved connection choice and a persistent encryption key, Data Collector imports the current `MONGODB_URI` from the environment into encrypted SQLite settings. Later starts use the saved URI. `MONGODB_DB` still determines which database holds the managed collections, so the import leaves existing records in place. Deployment administrators can stage a new URI for the same server and database under **Change managed connection**, or choose **Use environment** to return to `MONGODB_URI`. Restart the API, MCP server, and worker together to apply the choice.
 
+## Index Management
+
+Inspect MongoDB indexes and diagnose structured searches from a collection's **Index Management** page or through MCP. The [index management guide](docs/operations/RECORD_INDEX_MANAGEMENT.md) covers permissions, confirmation, and the Atelier contact lookup workflow.
+
 ## Local development
 
 Use Python 3.12 or newer, Node.js 22 or newer, and Docker Compose for MongoDB and Redis. Set up `.env` as described above. Set `JOBS_ASYNC=true` in `.env` to test queued jobs.

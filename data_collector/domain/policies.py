@@ -36,6 +36,7 @@ def effective_scopes(actor: Actor, role: Role) -> frozenset[Scope]:
             Scope.COLLECTION_MANAGE,
             Scope.SOURCES_MANAGE,
             Scope.COLLECTION_DELETE,
+            Scope.INDEXES_MANAGE,
             Scope.RECORDS_WRITE,
             Scope.RECORDS_DELETE,
             Scope.JOBS_CREATE,

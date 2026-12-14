@@ -49,6 +49,10 @@ function WorkspaceCollections({ wid }: { wid: string }) {
   );
   const batchIds = visibleCollections.map((collection) => collection.id);
   const failedProjects = colQueries.filter((query) => query.isError);
+  const capsQuery = useQuery({
+    queryKey: ["capabilities", wid],
+    queryFn: () => apiFetch<{ scopes: string[] }>(`/workspaces/${wid}/capabilities`),
+  });
   const countsQuery = useQuery({
     queryKey: ["collection-counts-batch", wid, batchIds.join(",")],
     queryFn: () =>
@@ -132,6 +136,11 @@ function WorkspaceCollections({ wid }: { wid: string }) {
                     Queries
                   </Button>
                 </Link>
+                {capsQuery.data?.scopes?.includes("indexes:read") && (
+                  <Link href={`/w/${wid}/collections/${col.id}/indexes`}>
+                    <Button size="sm" variant="secondary">Index Management</Button>
+                  </Link>
+                )}
               </div>
             </Card>
           ))}

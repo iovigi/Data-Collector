@@ -27,6 +27,7 @@ from data_collector.api.schemas import (
     RefreshRequest,
     SearchRecordsRequest,
     SelectCollectionSourceRequest,
+    SortSpec,
     UpdateCollectionRequest,
     UpdateRecordRequest,
 )
@@ -37,6 +38,7 @@ from data_collector.api.v1.data_sources import (
     SourceFileRequest,
     SourceSettingsRequest,
 )
+from data_collector.api.v1.record_indexes import IndexQueryRequest
 from data_collector.domain.pipelines import (
     ColumnDefinition,
     ForeignKey,
@@ -46,6 +48,7 @@ from data_collector.domain.pipelines import (
 )
 from data_collector.domain.source_indexes import IndexChange, IndexDefinition, IndexKey
 from data_collector.operations.backup_policy import BackupPolicy
+from data_collector.services.record_index_service import IndexCreate, IndexDrop, RecordIndexKey
 
 _MODELS: list[type[BaseModel]] = [
     BackupPolicy,
@@ -82,9 +85,18 @@ _MODELS: list[type[BaseModel]] = [
     IndexChange,
     IndexDefinition,
     IndexKey,
+    IndexCreate,
+    IndexDrop,
+    IndexQueryRequest,
+    RecordIndexKey,
+    SortSpec,
 ]
 
 _ENDPOINT_BODY_MAP: dict[str, str] = {
+    "api_v1.record_indexes_v1.create_index": "IndexCreate",
+    "api_v1.record_indexes_v1.drop_index": "IndexDrop",
+    "api_v1.record_indexes_v1.explain_query": "IndexQueryRequest",
+    "api_v1.record_indexes_v1.recommend_indexes": "IndexQueryRequest",
     "api_v1.data_sources_v1.save_source_settings": "SourceSettingsRequest",
     "api_v1.data_sources_v1.append_source_rows": "SourceAppendRequest",
     "api_v1.data_sources_v1.put_source_file": "SourceFileRequest",

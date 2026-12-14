@@ -55,6 +55,7 @@ from data_collector.services.mcp_access_service import McpAccessService
 from data_collector.services.mcp_response_settings import McpResponseSettings
 from data_collector.services.pipeline_service import PipelineService
 from data_collector.services.record_attachments import RecordAttachments
+from data_collector.services.record_index_service import RecordIndexService
 from data_collector.services.record_service import RecordService
 from data_collector.services.search_indexer import SearchIndexer
 
@@ -82,6 +83,7 @@ class Container:
     data_sources: DataSourceService
     pipelines: PipelineService
     collection_deletion: CollectionDeletionService
+    record_indexes: RecordIndexService
     record_service: RecordService
     import_service: ImportService
     export_service: ExportService
@@ -314,6 +316,10 @@ def build_container(
         ),
         collection_deletion=collection_deletion,
         record_service=record_service,
+        record_indexes=RecordIndexService(
+            cfg, db, redis_mgr.client, collection_service, record_service, audit_service,
+            delete_intents,
+        ),
         import_service=import_service,
         export_service=export_service,
         oauth_service=oauth_service,

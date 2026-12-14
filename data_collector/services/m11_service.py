@@ -296,13 +296,15 @@ class SchemaMigrationService:
 
         validator = Draft202012Validator(candidate_schema)
         rows = self._records.find_page(
-            workspace_id=col["workspace_id"],
-            project_id=col["project_id"],
-            collection_id=collection_id,
-            mongo_filter={},
-            sort_field="_id",
-            sort_direction=1,
-            limit=5000,
+            query=self._records.page_query(
+                workspace_id=col["workspace_id"],
+                project_id=col["project_id"],
+                collection_id=collection_id,
+                mongo_filter={},
+                sort_field="_id",
+                sort_direction=1,
+                limit=5000,
+            ),
         )
         failures: list[dict[str, Any]] = []
         for r in rows:

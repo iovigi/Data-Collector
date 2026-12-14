@@ -29,6 +29,8 @@ MCP_OAUTH_SCOPES: list[str] = [
     "collection:read",
     "collection:manage",
     "sources:manage",
+    "indexes:read",
+    "indexes:manage",
     "records:read",
     "records:write",
     "records:delete",
@@ -41,7 +43,7 @@ DEFAULT_CLIENT_SCOPES: list[str] = ["workspace:read", "collection:read", "record
 WRITE_OAUTH_SCOPES: frozenset[str] = frozenset(
     {
         "records:write", "records:delete", "jobs:create", "sources:manage",
-        "collection:manage", "workspace:manage",
+        "collection:manage", "workspace:manage", "indexes:manage",
     }
 )
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})

@@ -22,6 +22,9 @@ const CollectionDataPage = lazy(
 const CollectionQueriesPage = lazy(
   () => import("@/app/w/[workspaceId]/collections/[collectionId]/queries/page")
 );
+const CollectionIndexesPage = lazy(
+  () => import("@/app/w/[workspaceId]/collections/[collectionId]/indexes/page")
+);
 const CollectionSchemaPage = lazy(
   () => import("@/app/w/[workspaceId]/collections/[collectionId]/schema/page")
 );
@@ -104,6 +107,7 @@ const router = createBrowserRouter([
       { path: `${W}/collections`, element: <CollectionsPage /> },
       { path: `${W}/collections/:collectionId/data`, element: <CollectionDataPage /> },
       { path: `${W}/collections/:collectionId/queries`, element: <CollectionQueriesPage /> },
+      { path: `${W}/collections/:collectionId/indexes`, element: <CollectionIndexesPage /> },
       { path: `${W}/collections/:collectionId/schema`, element: <CollectionSchemaPage /> },
       { path: `${W}/sources`, element: <SourcesPage /> },
       { path: `${W}/pipelines`, element: <PipelinesPage /> },

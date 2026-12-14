@@ -118,14 +118,16 @@ class ExportService:
         while True:
             cursor_filter = {"_id": {"$gt": last_oid}} if last_oid is not None else None
             batch = self._records.find_page(
-                workspace_id=workspace_id,
-                project_id=project_id,
-                collection_id=collection_id,
-                mongo_filter=mongo_filter,
-                sort_field="_id",
-                sort_direction=1,
-                limit=_EXPORT_BATCH_SIZE,
-                cursor_filter=cursor_filter,
+                query=self._records.page_query(
+                    workspace_id=workspace_id,
+                    project_id=project_id,
+                    collection_id=collection_id,
+                    mongo_filter=mongo_filter,
+                    sort_field="_id",
+                    sort_direction=1,
+                    limit=_EXPORT_BATCH_SIZE,
+                    cursor_filter=cursor_filter,
+                ),
                 max_time_ms=self._settings.max_query_time_ms,
             )
             if not batch:

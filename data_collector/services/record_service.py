@@ -6,6 +6,7 @@ import hashlib
 import json
 import time
 import unicodedata
+from dataclasses import dataclass
 from threading import BoundedSemaphore
 from typing import Any
 
@@ -32,7 +33,7 @@ from data_collector.domain.record_fields import (
 from data_collector.infrastructure.crypto import hash_token
 from data_collector.infrastructure.logging import get_request_id
 from data_collector.infrastructure.repositories.base import serialize_doc
-from data_collector.infrastructure.repositories.record_repo import RecordRepository
+from data_collector.infrastructure.repositories.record_repo import RecordPageQuery, RecordRepository
 from data_collector.infrastructure.repositories.tenant_repo import IdempotencyRepository
 from data_collector.services.audit_service import AuditService
 from data_collector.services.collection_service import CollectionService
@@ -41,6 +42,8 @@ from data_collector.services.query_dsl import (
     compile_projection,
     decode_cursor,
     encode_cursor,
+    iter_filter_predicates,
+    mongo_field_name,
     parse_iso_datetime,
     query_signature,
     validate_field_name,
@@ -113,6 +116,14 @@ def filterable_fields_for_collection(col: dict[str, Any]) -> set[str] | None:
     if not searchable:
         return None
     return {field for field in searchable if field_readable(col, field)}
+
+
+@dataclass(frozen=True)
+class PreparedRecordSearch:
+    query: RecordPageQuery
+    sort_field: str
+    signature: str
+    max_time_ms: int
 
 
 class RecordService:
@@ -391,92 +402,31 @@ class RecordService:
         col = self._collections.get_collection(
             actor, collection_id, required_scope=Scope.RECORDS_READ
         )
-        ws_id = col["workspace_id"]
-        proj_id = col["project_id"]
-        allowed = filterable_fields_for_collection(col)
-
-        page_size = min(
-            limit or self._settings.default_query_page_size,
-            self._settings.structured_search_max_page_size,
-            self._settings.max_query_page_size,
-        )
-        if page_size < 1:
-            raise ValidationError("limit must be >= 1")
-
-        sort_field_public = "created_at"
-        sort_dir_str = "desc"
-        if sort:
-            first_sort = sort[0]
-            sf = first_sort.get("field", "created_at")
-            sd = first_sort.get("direction", "desc").lower()
-            if sd not in {"asc", "desc"}:
-                raise ValidationError("sort direction must be 'asc' or 'desc'")
-            validate_field_name(sf, allowed)
-            sort_field_public = sf
-            sort_dir_str = sd
-
-        mongo_sort_field = (
-            "_id"
-            if sort_field_public == "id"
-            else (
-                sort_field_public
-                if sort_field_public in {"created_at", "updated_at", "version"}
-                else f"data.{sort_field_public}"
-            )
-        )
-        sort_dir = 1 if sort_dir_str == "asc" else -1
-
         if text is not None:
-            if filter_ast is not None or fields is not None or sort_field_public != "created_at":
+            sort_public, direction = self._search_sort(col, sort)
+            if filter_ast is not None or fields is not None or sort_public != "created_at":
                 raise ValidationError("Text search uses creation date sort and full record values")
-            return self._search_text(col, text, page_size, sort_dir_str, cursor)
+            return self._search_text(col, text, self._page_size(limit), direction, cursor)
 
-        mongo_filter = compile_filter(filter_ast, allowed_fields=allowed)
-        plan = plan_search(
-            actor,
-            col,
-            filter_ast,
-            sort,
-            fields,
-            settings=self._settings,
-        )
-        if plan.mode == "rejected":
-            raise QueryNotIndexedError(
-                plan.refusal_reason or "Query is not backed by an approved source index"
-            )
-        for field in fields or ():
-            checked_path(col, field)
-        projection = compile_projection(fields)
         compact = actor.is_mcp and not fields
-        sig = query_signature(ws_id, collection_id, filter_ast, mongo_sort_field, sort_dir_str)
-
-        cursor_filter = None
-        if cursor:
-            cursor_filter = decode_cursor(
-                cursor=cursor,
-                secret=self._settings.jwt_secret_key,
-                expected_sig=sig,
-                sort_field=mongo_sort_field,
-                sort_direction=sort_dir,
-            )
-
-        rows = self._records.find_page(
-            workspace_id=ws_id,
-            project_id=proj_id,
-            collection_id=collection_id,
-            mongo_filter=mongo_filter,
-            sort_field=mongo_sort_field,
-            sort_direction=sort_dir,
-            limit=page_size + 1,
-            cursor_filter=cursor_filter,
-            projection=projection,
-            compact=compact,
-            max_result_bytes=max_result_bytes,
-            max_time_ms=min(
-                self._settings.max_query_time_ms,
-                self._settings.structured_search_max_time_ms,
-            ),
+        prepared = self.prepare_structured_search(
+            actor, col, filter_ast=filter_ast, sort=sort, fields=fields,
+            limit=limit, cursor=cursor, compact=compact,
         )
+        page_size = prepared.query.limit - 1
+        sort_field_public = prepared.sort_field
+        sig = prepared.signature
+        try:
+            rows = self._records.find_page(
+                query=prepared.query,
+                max_time_ms=prepared.max_time_ms,
+                max_result_bytes=max_result_bytes,
+            )
+        except ExecutionTimeout as exc:
+            raise ServiceUnavailableError(
+                "Structured search exceeded the MongoDB time budget. "
+                "Use a more selective filter or ask an administrator to inspect its query plan."
+            ) from exc
 
         has_more = len(rows) > page_size
         page_rows = rows[:page_size]
@@ -520,6 +470,84 @@ class RecordService:
             "has_more": has_more,
             "limit": page_size,
         }
+
+    def _page_size(self, limit: int | None) -> int:
+        page_size = min(
+            limit or self._settings.default_query_page_size,
+            self._settings.structured_search_max_page_size,
+            self._settings.max_query_page_size,
+        )
+        if page_size < 1:
+            raise ValidationError("limit must be >= 1")
+        return page_size
+
+    @staticmethod
+    def _search_sort(
+        col: dict[str, Any], sort: list[dict[str, str]] | None
+    ) -> tuple[str, str]:
+        if not sort:
+            return "created_at", "desc"
+        first_sort = sort[0]
+        field = first_sort.get("field", "created_at")
+        direction = first_sort.get("direction", "desc").lower()
+        if direction not in {"asc", "desc"}:
+            raise ValidationError("sort direction must be 'asc' or 'desc'")
+        allowed = filterable_fields_for_collection(col)
+        if allowed is not None:
+            allowed = allowed | set(col.get("sortable_fields") or [])
+        validate_field_name(field, allowed)
+        if mongo_field_name(field).startswith("data."):
+            checked_path(col, field)
+        return field, direction
+
+    def prepare_structured_search(
+        self,
+        actor: Actor,
+        col: dict[str, Any],
+        *,
+        filter_ast: dict[str, Any] | None = None,
+        sort: list[dict[str, str]] | None = None,
+        fields: list[str] | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+        compact: bool = False,
+    ) -> PreparedRecordSearch:
+        sort_field, direction = self._search_sort(col, sort)
+        physical_sort = mongo_field_name(sort_field)
+        sort_direction = 1 if direction == "asc" else -1
+        mongo_filter = compile_filter(
+            filter_ast, allowed_fields=filterable_fields_for_collection(col)
+        )
+        for field, _, _ in iter_filter_predicates(filter_ast):
+            if mongo_field_name(field).startswith("data."):
+                checked_path(col, field)
+        plan = plan_search(actor, col, filter_ast, sort, fields, settings=self._settings)
+        if plan.mode == "rejected":
+            raise QueryNotIndexedError(
+                plan.refusal_reason or "Query is not backed by an approved source index"
+            )
+        for field in fields or ():
+            checked_path(col, field)
+
+        workspace_id, collection_id = col["workspace_id"], col["id"]
+        sig = query_signature(workspace_id, collection_id, filter_ast, physical_sort, direction)
+        cursor_filter = decode_cursor(
+            cursor=cursor, secret=self._settings.jwt_secret_key, expected_sig=sig,
+            sort_field=physical_sort, sort_direction=sort_direction,
+        ) if cursor else None
+        return PreparedRecordSearch(
+            query=self._records.page_query(
+                workspace_id=workspace_id, project_id=col["project_id"],
+                collection_id=collection_id, mongo_filter=mongo_filter,
+                sort_field=physical_sort, sort_direction=sort_direction,
+                limit=self._page_size(limit) + 1, cursor_filter=cursor_filter,
+                projection=compile_projection(fields), compact=compact,
+            ),
+            sort_field=sort_field, signature=sig,
+            max_time_ms=min(
+                self._settings.max_query_time_ms, self._settings.structured_search_max_time_ms
+            ),
+        )
 
     def _search_text(
         self,

@@ -37,6 +37,7 @@ _PATTERNS = [
     rf"collections/{_ID}/(prepare-delete|record-count|record-count/refresh|records|records/batch"
     r"|records/search|records/fulltext|records/trash|search/status|search/plan|imports|exports"
     r"|saved-queries|schema-migrations/preview|schema-migrations/apply)",
+    rf"collections/{_ID}/indexes(?:/(?:stats|explain|recommend|drop))?",
     rf"collections/{_ID}/analytics/(aggregate|distinct|histogram|fields)",
     rf"collections/{_ID}/records/{_ID}",
     rf"collections/{_ID}/records/{_ID}/restore",

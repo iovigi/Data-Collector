@@ -147,6 +147,10 @@ class Settings(BaseSettings):
     structured_search_allow_unindexed: bool = Field(default=False)
     structured_search_block_broad_contains: bool = Field(default=True)
 
+    # On-demand MongoDB index administration. Time budgets include MongoDB command execution.
+    index_explain_max_time_ms: int = Field(default=1500, ge=100, le=5000)
+    index_build_max_time_ms: int = Field(default=90000, ge=1000, le=240000)
+
     # External Full-Text Search & Isolated Backfill Indexer (disabled by default)
     fulltext_search_enabled: bool = Field(default=False)
     fulltext_search_backend: Literal["disabled", "memory", "meilisearch", "opensearch"] = Field(

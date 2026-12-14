@@ -6,6 +6,7 @@ Every operation unconditionally injects workspace_id, project_id, and collection
 from __future__ import annotations
 
 import contextlib
+from dataclasses import dataclass
 from typing import Any
 
 from bson import BSON, ObjectId
@@ -19,6 +20,51 @@ from data_collector.domain.exceptions import ConflictError, PayloadTooLargeError
 from data_collector.domain.record_fields import compact_data
 from data_collector.infrastructure.compact_records import compact_stage
 from data_collector.infrastructure.repositories.base import serialize_doc, to_object_id
+
+
+@dataclass(frozen=True)
+class RecordPageQuery:
+    filter: dict[str, Any]
+    sort: list[tuple[str, int]]
+    limit: int
+    projection: dict[str, int] | None = None
+    compact: bool = False
+
+    def pipeline(self) -> list[dict[str, Any]] | None:
+        sort_field = self.sort[0][0]
+        stages: list[dict[str, Any]] = [
+            {"$match": self.filter}, {"$sort": dict(self.sort)}, {"$limit": self.limit},
+        ]
+        if self.compact:
+            return [
+                *stages,
+                compact_stage("$" + sort_field if sort_field.startswith("data.") else None),
+            ]
+        if self.projection and sort_field.startswith("data.") and not any(
+            sort_field == path or sort_field.startswith(path + ".") for path in self.projection
+        ):
+            # Keep the original API projection while retaining the actual value for keyset paging.
+            return [
+                *stages,
+                {"$set": {"_dc_cursor_value": "$" + sort_field}},
+                {"$project": {**self.projection, "_dc_cursor_value": 1}},
+            ]
+        return None
+
+    def command(self, collection_name: str, max_time_ms: int) -> dict[str, Any]:
+        pipeline = self.pipeline()
+        if pipeline is not None:
+            return {
+                "aggregate": collection_name, "pipeline": pipeline, "cursor": {},
+                "maxTimeMS": max_time_ms, "allowDiskUse": False,
+            }
+        command: dict[str, Any] = {
+            "find": collection_name, "filter": self.filter, "sort": dict(self.sort),
+            "limit": self.limit, "maxTimeMS": max_time_ms, "allowDiskUse": False,
+        }
+        if self.projection is not None:
+            command["projection"] = self.projection
+        return command
 
 
 class RecordRepository:
@@ -197,8 +243,9 @@ class RecordRepository:
         )
         return serialize_doc(doc)
 
-    def find_page(
-        self,
+    @classmethod
+    def page_query(
+        cls,
         *,
         workspace_id: str,
         project_id: str,
@@ -209,38 +256,38 @@ class RecordRepository:
         limit: int,
         cursor_filter: dict[str, Any] | None = None,
         projection: dict[str, int] | None = None,
-        max_time_ms: int = 5000,
         compact: bool = False,
-        max_result_bytes: int | None = None,
-    ) -> list[dict[str, Any]]:
-        parts: list[dict[str, Any]] = [
-            self._scope(workspace_id, project_id, collection_id),
-            {"deleted_at": None},
-        ]
-        if mongo_filter:
-            parts.append(mongo_filter)
-        if cursor_filter:
-            parts.append(cursor_filter)
-        query: dict[str, Any] = {"$and": parts} if len(parts) > 1 else parts[0]
+    ) -> RecordPageQuery:
+        query = {**cls._scope(workspace_id, project_id, collection_id), "deleted_at": None}
+        # Keep the tenant and active-record equalities explicit for partial-index eligibility.
+        if predicates := [part for part in (mongo_filter, cursor_filter) if part]:
+            query["$and"] = predicates
 
         sort_dir = ASCENDING if sort_direction >= 0 else DESCENDING
         sort_spec = [(sort_field, sort_dir), ("_id", sort_dir)]
         if sort_field == "_id":
             sort_spec = [("_id", sort_dir)]
 
-        if compact and isinstance(self._col, Collection):
-            pipeline: list[dict[str, Any]] = [
-                {"$match": query}, {"$sort": dict(sort_spec)}, {"$limit": limit},
-                compact_stage("$" + sort_field if sort_field.startswith("data.") else None),
-            ]
-            return self._serialize_page(
-                self._col.aggregate(pipeline, maxTimeMS=max_time_ms),
-                max_result_bytes, compact=compact,
-            )
-        cur = self._col.find(query, projection).sort(sort_spec).limit(limit)
+        return RecordPageQuery(query, sort_spec, limit, projection, compact)
+
+    def find_page(
+        self,
+        *,
+        query: RecordPageQuery,
+        max_time_ms: int = 5000,
+        max_result_bytes: int | None = None,
+    ) -> list[dict[str, Any]]:
+        # The in-memory test adapter cannot evaluate the BSON compaction expression.
+        pipeline = (
+            query.pipeline() if not query.compact or isinstance(self._col, Collection) else None
+        )
+        if pipeline is not None:
+            rows = self._col.aggregate(pipeline, maxTimeMS=max_time_ms)
+            return self._serialize_page(rows, max_result_bytes, compact=query.compact)
+        cursor = self._col.find(query.filter, query.projection).sort(query.sort).limit(query.limit)
         with contextlib.suppress(TypeError, NotImplementedError):
-            cur = cur.max_time_ms(max_time_ms)
-        return self._serialize_page(cur, max_result_bytes, compact=compact)
+            cursor = cursor.max_time_ms(max_time_ms)
+        return self._serialize_page(cursor, max_result_bytes, compact=query.compact)
 
     @staticmethod
     def _serialize_page(rows: Any, max_bytes: int | None, *, compact: bool) -> list[dict[str, Any]]:

@@ -160,6 +160,11 @@ export default function ProjectDetailPage() {
                     Queries
                   </Button>
                 </Link>
+                {capsQuery.data?.scopes?.includes("indexes:read") && (
+                  <Link href={`/w/${wid}/collections/${col.id}/indexes`}>
+                    <Button size="sm" variant="secondary">Index Management</Button>
+                  </Link>
+                )}
               </div>
             </Card>
           ))}

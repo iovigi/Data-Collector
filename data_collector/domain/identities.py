@@ -25,6 +25,8 @@ class Scope(StrEnum):
     SOURCES_MANAGE = "sources:manage"
     COLLECTION_READ = "collection:read"
     COLLECTION_MANAGE = "collection:manage"
+    INDEXES_READ = "indexes:read"
+    INDEXES_MANAGE = "indexes:manage"
     COLLECTION_DELETE = "collection:delete"
     RECORDS_READ = "records:read"
     RECORDS_WRITE = "records:write"
@@ -46,6 +48,8 @@ ROLE_SCOPES: dict[Role, frozenset[Scope]] = {
             Scope.COLLECTION_READ,
             Scope.COLLECTION_MANAGE,
             Scope.SOURCES_MANAGE,
+            Scope.INDEXES_READ,
+            Scope.INDEXES_MANAGE,
             Scope.COLLECTION_DELETE,
             Scope.RECORDS_READ,
             Scope.RECORDS_WRITE,

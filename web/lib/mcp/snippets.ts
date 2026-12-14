@@ -186,4 +186,4 @@ export const SCOPE_LABELS: Record<string, string> = {
   "audit:read": "Read the audit log",
 };
 
-export const WRITE_SCOPES = ["records:write", "records:delete", "jobs:create", "sources:manage", "collection:manage", "workspace:manage"];
+export const WRITE_SCOPES = ["records:write", "records:delete", "jobs:create", "sources:manage", "collection:manage", "workspace:manage", "indexes:manage"];
