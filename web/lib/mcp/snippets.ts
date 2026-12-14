@@ -15,6 +15,7 @@ export interface McpConnectionInfo {
     registration_endpoint: string | null;
     token_endpoint: string | null;
     dynamic_client_registration: boolean;
+    writes_enabled?: boolean;
     pkce: string;
   };
   writes_enabled: boolean;

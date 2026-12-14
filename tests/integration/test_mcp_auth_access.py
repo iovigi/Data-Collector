@@ -23,7 +23,11 @@ import uvicorn
 from data_collector.app import create_app
 from data_collector.config import Settings
 from data_collector.domain.exceptions import ValidationError
-from data_collector.infrastructure.oauth import redirect_uri_matches, validate_redirect_uri
+from data_collector.infrastructure.oauth import (
+    CHATGPT_CONNECTOR_CALLBACK,
+    redirect_uri_matches,
+    validate_redirect_uri,
+)
 from data_collector.mcp.server_http import create_mcp_http_app
 from mcp.client.streamable_http import streamable_http_client
 
@@ -289,12 +293,19 @@ def _csrf(page: str) -> str:
     return m.group(1)
 
 
-def _consent_flow(env, *, approve_writes: bool = False) -> dict[str, Any]:
-    """claude.ai-shaped flow: DCR without scope, all advertised scopes requested,
-    resource with trailing slash, plus an unknown scope."""
+def _consent_flow(
+    env, *, chatgpt_callback: str | None = None, user: str = "owner",
+    selected: set[str] | None = None, forbidden: str | None = None,
+) -> dict[str, Any]:
+    """Exercise sign-in, interactive scope consent, and PKCE token exchange."""
+    redirect = chatgpt_callback or CLAUDE_REDIRECT
+    client_name = "ChatGPT" if chatgpt_callback else "Claude"
+    default_scopes = "workspace:read collection:read records:read"
     c = httpx.Client(base_url=env["base"], timeout=15, follow_redirects=False)
     reg = c.post(
-        "/oauth/register", json={"client_name": "Claude", "redirect_uris": [CLAUDE_REDIRECT]}
+        "/oauth/register",
+        json={"client_name": client_name, "redirect_uris": [redirect],
+              **({"scope": default_scopes} if chatgpt_callback else {})},
     )
     assert reg.status_code == 201
     client_id = reg.json()["client_id"]
@@ -303,8 +314,9 @@ def _consent_flow(env, *, approve_writes: bool = False) -> dict[str, Any]:
     q = {
         "response_type": "code",
         "client_id": client_id,
-        "redirect_uri": CLAUDE_REDIRECT,
-        "scope": " ".join(prm["scopes_supported"]) + " offline_access",
+        "redirect_uri": redirect,
+        "scope": (default_scopes if chatgpt_callback else " ".join(prm["scopes_supported"]))
+        + " offline_access",
         "state": "st-1",
         "code_challenge": challenge,
         "code_challenge_method": "S256",
@@ -312,7 +324,7 @@ def _consent_flow(env, *, approve_writes: bool = False) -> dict[str, Any]:
     }
     page = c.get("/oauth/authorize", params=q)
     assert page.status_code == 200, page.text
-    assert "Claude" in page.text and "Read records and run counts" in page.text
+    assert client_name in page.text and "Read records and run counts" in page.text
     assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
     hidden = dict(re.findall(r"name='([a-z_]+)' value='([^']*)'", page.text))
 
@@ -320,7 +332,7 @@ def _consent_flow(env, *, approve_writes: bool = False) -> dict[str, Any]:
         "/oauth/authorize",
         data={
             **hidden,
-            "email": "owner.mcpa@example.com",
+            "email": f"{user}.mcpa@example.com",
             "password": "wrong",
             "consent": "continue",
         },
@@ -330,12 +342,16 @@ def _consent_flow(env, *, approve_writes: bool = False) -> dict[str, Any]:
 
     consent = c.post(
         "/oauth/authorize",
-        data={**hidden, "email": "owner.mcpa@example.com", "password": PW, "consent": "continue"},
+        data={**hidden, "email": f"{user}.mcpa@example.com", "password": PW, "consent": "continue"},
     )
     assert consent.status_code == 200, consent.text
     assert "Allow access?" in consent.text
-    assert "Main (mcpa-main)" in consent.text and "Other (mcpa-other)" in consent.text
-    assert "Read-only" in consent.text  # MCP_ALLOW_WRITES is off in this env
+    assert "Main (mcpa-main)" in consent.text
+    if user == "owner":
+        assert "Other (mcpa-other)" in consent.text
+    assert "disabled" in consent.text or "Write permissions" in consent.text
+    nonce = re.search(r"<script nonce='([^']+)'", consent.text).group(1)
+    assert f"'nonce-{nonce}'" in consent.headers["content-security-policy"]
     ticket = re.search(r"name='ticket' value='([^']+)'", consent.text).group(1)  # type: ignore[union-attr]
     data = {
         "csrf_token": _csrf(consent.text),
@@ -344,8 +360,16 @@ def _consent_flow(env, *, approve_writes: bool = False) -> dict[str, Any]:
         "workspace_id": env["wid"],
         "consent": "approve",
     }
-    if approve_writes:
-        data["allow_writes"] = "on"
+    if selected is None:
+        checked_input = r"name='grant_([^']+)' value='on' data-permission='[^']+' checked"
+        selected = set(re.findall(checked_input, consent.text))
+    for permission in selected:
+        data[f"grant_{permission}"] = "on"
+    if forbidden:
+        rejected = c.post("/oauth/authorize", data={**data, f"grant_{forbidden}": "on"})
+        assert rejected.status_code == 400
+        assert "Select one or more permissions available" in rejected.text
+        data["csrf_token"] = _csrf(rejected.text)
     done = c.post("/oauth/authorize", data=data)
     assert done.status_code == 302, done.text
     qs = parse_qs(urlparse(done.headers["location"]).query)
@@ -356,7 +380,7 @@ def _consent_flow(env, *, approve_writes: bool = False) -> dict[str, Any]:
             "grant_type": "authorization_code",
             "code": qs["code"][0],
             "client_id": client_id,
-            "redirect_uri": CLAUDE_REDIRECT,
+            "redirect_uri": redirect,
             "code_verifier": verifier,
         },
     )
@@ -365,8 +389,7 @@ def _consent_flow(env, *, approve_writes: bool = False) -> dict[str, Any]:
 
 
 def test_two_step_consent_binds_workspace_and_is_read_only(env):
-    t = _consent_flow(env, approve_writes=True)
-    # Writes were ticked but the server has MCP_ALLOW_WRITES off: read scopes only.
+    t = _consent_flow(env, forbidden="records:write")
     assert set(t["scope"].split()) == {
         "workspace:read",
         "collection:read",
@@ -395,6 +418,71 @@ def test_two_step_consent_binds_workspace_and_is_read_only(env):
 
     assert out["dc_list_indexes"]["ok"]
     assert out["dc_create_index"]["error"]["code"] == "FORBIDDEN"
+
+
+@pytest.mark.parametrize("callback", [
+    CHATGPT_CONNECTOR_CALLBACK, "https://chatgpt.com/connector/oauth/test-callback_123",
+])
+def test_chatgpt_can_choose_exact_write_scopes_after_read_only_registration(env, callback):
+    ctr = env["ctr"]
+    assert not ctr.oauth_service.writes_enabled()
+    ctr.mcp_response_settings.set_oauth_writes(True)
+
+    granted = {"workspace:read", "records:read", "records:write"}
+    t = _consent_flow(env, chatgpt_callback=callback, selected=granted)
+    assert set(t["scope"].split()) == granted
+    credentials = {"Authorization": f"Bearer {t['access_token']}"}
+    args = {"collection_id": env["cid"], "data": {"x": "from ChatGPT"}}
+    out = asyncio.run(_mcp(env["mcp"], credentials, [
+        ("dc_create_record", args),
+        ("dc_create_index", {
+            "collection_id": env["cid"],
+            "keys": [{"field": "created_at", "direction": "desc"}],
+        }),
+    ]))
+    assert out["dc_create_record"]["ok"]
+    assert out["dc_create_index"]["error"]["code"] == "FORBIDDEN"
+
+    refreshed = t["http"].post("/oauth/token", data={
+        "grant_type": "refresh_token", "client_id": t["client_id"],
+        "refresh_token": t["refresh_token"],
+    })
+    assert refreshed.status_code == 200 and set(refreshed.json()["scope"].split()) == granted
+    ctr.mcp_response_settings.set_oauth_writes(False)
+    denied = asyncio.run(_mcp(env["mcp"], credentials, [("dc_create_record", args)]))
+    assert denied["dc_create_record"]["error"]["code"] == "FORBIDDEN"
+
+
+def test_chatgpt_can_grant_index_management_without_record_writes(env):
+    env["ctr"].mcp_response_settings.set_oauth_writes(True)
+    selected = {"collection:read", "indexes:read", "indexes:manage"}
+    t = _consent_flow(env, chatgpt_callback=CHATGPT_CONNECTOR_CALLBACK, selected=selected)
+    assert set(t["scope"].split()) == selected
+    out = asyncio.run(_mcp(
+        env["mcp"], {"Authorization": f"Bearer {t['access_token']}"}, [
+            ("dc_list_indexes", {"collection_id": env["cid"]}),
+            ("dc_create_index", {
+                "collection_id": env["cid"],
+                "keys": [{"field": "created_at", "direction": "desc"}],
+            }),
+            ("dc_create_record", {"collection_id": env["cid"], "data": {"x": "denied"}}),
+        ],
+    ))
+    assert out["dc_list_indexes"]["ok"]
+    assert out["dc_create_index"]["ok"] and not out["dc_create_index"]["applied"]
+    assert out["dc_create_record"]["error"]["code"] == "FORBIDDEN"
+
+
+def test_workspace_role_limits_granted_scopes_and_generic_clients_cannot_expand(env):
+    env["ctr"].mcp_response_settings.set_oauth_writes(True)
+    selected = {"workspace:read", "records:read"}
+    viewer = _consent_flow(
+        env, chatgpt_callback=CHATGPT_CONNECTOR_CALLBACK, user="viewer",
+        selected=selected, forbidden="indexes:manage",
+    )
+    assert set(viewer["scope"].split()) == selected
+    generic = _consent_flow(env, selected=selected, forbidden="workspace:manage")
+    assert set(generic["scope"].split()) == selected
 
 
 def test_grants_list_last_use_audit_and_revoke(env):

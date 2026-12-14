@@ -166,6 +166,30 @@ def change_deployment_mcp() -> ResponseReturnValue:
     return jsonify(result)
 
 
+class McpOAuthWritesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool | None = Field(strict=True)
+
+
+@data_sources_bp.put("/deployment/mcp/oauth-writes")
+@require_auth(is_mutation=True)
+def change_deployment_oauth_writes() -> ResponseReturnValue:
+    container = get_container()
+    actor = get_current_actor()
+    container.data_sources.require_superadmin(actor)
+    dto = McpOAuthWritesRequest.model_validate(_body())
+    result = container.mcp_response_settings.set_oauth_writes(dto.enabled)
+    container.audit_service.record(
+        tenant=None,
+        actor_id=actor.principal_id,
+        action="deployment.mcp_oauth_writes_configure",
+        target="deployment:mcp",
+        decision="allow",
+        metadata={"enabled": dto.enabled},
+    )
+    return jsonify(result)
+
+
 @data_sources_bp.get("/deployment/backup")
 @require_auth(is_mutation=False)
 def deployment_backup_status() -> ResponseReturnValue:

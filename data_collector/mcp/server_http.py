@@ -24,9 +24,14 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from data_collector.config import Settings, get_settings
 from data_collector.container import Container, build_container
 from data_collector.domain.exceptions import AuthenticationError, DomainError
+from data_collector.domain.identities import ROLE_SCOPES, Role
 from data_collector.infrastructure.crypto import sign_intent_token, verify_intent_token
 from data_collector.infrastructure.logging import configure_logging
-from data_collector.infrastructure.oauth import WRITE_OAUTH_SCOPES
+from data_collector.infrastructure.oauth import (
+    MCP_OAUTH_SCOPES,
+    WRITE_OAUTH_SCOPES,
+    is_chatgpt_callback,
+)
 from data_collector.mcp.auth import (
     authorization_server_metadata,
     protected_resource_metadata,
@@ -298,8 +303,13 @@ def create_mcp_http_app(
         "resource",
     )
 
-    def _html(body: str, status: int = 200, csrf: str | None = None) -> HTMLResponse:
-        resp = HTMLResponse(body, status_code=status, headers=dict(SECURITY_HEADERS))
+    def _html(
+        body: str, status: int = 200, csrf: str | None = None, nonce: str | None = None,
+    ) -> HTMLResponse:
+        headers = dict(SECURITY_HEADERS)
+        if nonce is not None:
+            headers["Content-Security-Policy"] += f"; script-src 'nonce-{nonce}'"
+        resp = HTMLResponse(body, status_code=status, headers=headers)
         if csrf is not None:
             resp.set_cookie(
                 "dc_oauth_csrf",
@@ -329,10 +339,11 @@ def create_mcp_http_app(
             client_name=str(client_doc.get("client_name", "MCP client")),
             redirect_host=urlparse(fields["redirect_uri"]).netloc,
             scopes=scopes,
-            writes_enabled=cfg.mcp_allow_writes,
+            writes_enabled=ctr.oauth_service.writes_enabled(),
             hidden={**fields, "scope": " ".join(scopes)},
             csrf_token=csrf_val,
             error=error,
+            can_choose_additional=is_chatgpt_callback(fields["redirect_uri"]),
         )
         return _html(page, 401 if error else 200, csrf=csrf_val)
 
@@ -367,9 +378,45 @@ def create_mcp_http_app(
         for ws in ctr.workspaces.list_for_principal(user_id, limit=100):
             if ws.get("status", "active") != "active":
                 continue
-            role = ctr.workspaces.get_membership_role(ws["id"], user_id) or "viewer"
-            out.append({"id": ws["id"], "name": ws["name"], "slug": ws["slug"], "role": role})
+            role = ctr.workspaces.get_membership_role(ws["id"], user_id)
+            if role in Role:
+                out.append({"id": ws["id"], "name": ws["name"], "slug": ws["slug"], "role": role})
         return out
+
+    def _scope_options(
+        fields: dict[str, str], requested: list[str], workspaces: list[dict[str, Any]],
+        *, writes_enabled: bool,
+    ) -> tuple[list[str], dict[str, set[str]]]:
+        # ChatGPT can start with a read-only request even when its user needs writes.
+        # Only the exact registered ChatGPT callback gets the user-driven expanded menu.
+        scopes = list(MCP_OAUTH_SCOPES) if (
+            is_chatgpt_callback(fields["redirect_uri"])
+        ) else requested
+        return scopes, {
+            w["id"]: {
+                scope for scope in scopes
+                if scope in ROLE_SCOPES[Role(w["role"])]
+                and (writes_enabled or scope not in WRITE_OAUTH_SCOPES)
+            }
+            for w in workspaces
+        }
+
+    def _consent_page(
+        *, fields: dict[str, str], client_doc: dict[str, Any], email: str,
+        workspaces: list[dict[str, Any]], scopes: list[str],
+        workspace_scopes: dict[str, set[str]], workspace_id: str, selected: set[str],
+        ticket: str, writes_enabled: bool, error: str | None = None,
+    ) -> HTMLResponse:
+        csrf_val = _sign_csrf(secrets.token_hex(16), cfg.intent_secret_key)
+        nonce = secrets.token_urlsafe(24)
+        page = render_consent(
+            client_name=str(client_doc.get("client_name", "MCP client")),
+            redirect_host=urlparse(fields["redirect_uri"]).netloc,
+            email=email, scopes=scopes, writes_enabled=writes_enabled, workspaces=workspaces,
+            workspace_scopes=workspace_scopes, workspace_id=workspace_id, selected=selected,
+            ticket=ticket, csrf_token=csrf_val, nonce=nonce, error=error,
+        )
+        return _html(page, 400 if error else 200, csrf=csrf_val, nonce=nonce)
 
     async def _step_login(request: Request, data: dict[str, Any]) -> Any:
         fields = _fields(data)
@@ -410,23 +457,21 @@ def create_mcp_http_app(
                 "uid": user_id,
                 "email": str(user["email"]),
                 "f": fields,
-                "scopes": scopes,
+                "select_scopes": True,
             },
             cfg.intent_secret_key,
             ttl_seconds=_CONSENT_TTL,
         )
-        csrf_val = _sign_csrf(secrets.token_hex(16), cfg.intent_secret_key)
-        page = render_consent(
-            client_name=str(client_doc.get("client_name", "MCP client")),
-            redirect_host=urlparse(fields["redirect_uri"]).netloc,
-            email=str(user["email"]),
-            scopes=scopes,
-            writes_enabled=cfg.mcp_allow_writes,
-            workspaces=workspaces,
-            ticket=ticket,
-            csrf_token=csrf_val,
+        writes_enabled = ctr.oauth_service.writes_enabled()
+        choices, workspace_scopes = _scope_options(
+            fields, scopes, workspaces, writes_enabled=writes_enabled,
         )
-        return _html(page, csrf=csrf_val)
+        return _consent_page(
+            fields=fields, client_doc=client_doc, email=str(user["email"]),
+            workspaces=workspaces, scopes=choices, workspace_scopes=workspace_scopes,
+            workspace_id=workspaces[0]["id"], selected=set(scopes) - WRITE_OAUTH_SCOPES,
+            ticket=ticket, writes_enabled=writes_enabled,
+        )
 
     async def _step_consent(data: dict[str, Any]) -> Any:
         ticket = verify_intent_token(str(data.get("ticket", "")), cfg.intent_secret_key)
@@ -445,12 +490,39 @@ def create_mcp_http_app(
             )
         user_id = str(ticket["uid"])
         workspace_id = str(data.get("workspace_id", ""))
-        if workspace_id not in {w["id"] for w in _user_workspaces(user_id)}:
+        workspaces = _user_workspaces(user_id)
+        writes_enabled = ctr.oauth_service.writes_enabled()
+        choices, workspace_scopes = _scope_options(
+            fields, scopes, workspaces, writes_enabled=writes_enabled,
+        )
+        if workspace_id not in workspace_scopes:
             return _html(render_message("Not allowed", "Choose one of your workspaces."), 403)
-        if str(data.get("allow_writes", "")) != "on" or not cfg.mcp_allow_writes:
-            scopes = [sc for sc in scopes if sc not in WRITE_OAUTH_SCOPES]
-        if not scopes:
-            scopes = ["workspace:read", "collection:read", "records:read"]
+
+        individual = ticket.get("select_scopes") is True or (
+            data.get("scope_selection") == "individual"
+        )
+        if individual:
+            selected = {
+                name.removeprefix("grant_")
+                for name, value in data.items() if name.startswith("grant_") and value == "on"
+            }
+        else:
+            # Let an older page already open during rollout complete its original consent.
+            selected = set(scopes)
+            if str(data.get("allow_writes", "")) != "on":
+                selected -= WRITE_OAUTH_SCOPES
+            selected &= workspace_scopes[workspace_id]
+
+        allowed = workspace_scopes[workspace_id]
+        if not selected or not selected <= allowed:
+            return _consent_page(
+                fields=fields, client_doc=client_doc, email=str(ticket.get("email", "")),
+                workspaces=workspaces, scopes=choices, workspace_scopes=workspace_scopes,
+                workspace_id=workspace_id, selected=selected & allowed,
+                ticket=str(data["ticket"]), writes_enabled=writes_enabled,
+                error="Select one or more permissions available for this workspace.",
+            )
+        scopes = [scope for scope in choices if scope in selected]
         try:
             code = ctr.oauth_service.create_authorization_code(
                 client_id=fields["client_id"],
@@ -462,6 +534,7 @@ def create_mcp_http_app(
                 code_challenge_method=fields["code_challenge_method"],
                 resource=fields["resource"] or None,
                 workspace_id=workspace_id,
+                chatgpt_consent=individual,
             )
         except DomainError as exc:
             return JSONResponse(
@@ -529,6 +602,12 @@ def create_mcp_http_app(
 
         if str(data.get("consent", "approve")).lower() == "deny":
             return _deny_redirect(redirect_uri, state)
+
+        if set(scopes) & WRITE_OAUTH_SCOPES:
+            return _html(
+                render_message("Review write permissions", "Sign in and approve each permission."),
+                400,
+            )
 
         try:
             email = str(data.get("email", ""))

@@ -396,6 +396,7 @@ export default function McpConnectionsPage() {
     queryKey: ["capabilities", wid],
     queryFn: () => apiFetch<WorkspaceCapabilities>(`/workspaces/${wid}/capabilities`),
   });
+  const oauthWrites = info.data?.oauth.writes_enabled ?? info.data?.writes_enabled;
   const guides = useMemo(() => (info.data ? buildGuides(info.data, token) : []), [info.data, token]);
 
   return (
@@ -411,8 +412,8 @@ export default function McpConnectionsPage() {
           <Card className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-medium">MCP server URL</span>
-              <Badge tone={info.data.writes_enabled ? "warning" : "success"}>
-                {info.data.writes_enabled ? "Writes allowed when granted" : "Read-only server"}
+              <Badge tone={oauthWrites ? "warning" : "success"}>
+                {oauthWrites ? "OAuth writes allowed when granted" : "Read-only OAuth"}
               </Badge>
               <Badge tone="neutral">{info.data.tools.length} tools</Badge>
             </div>

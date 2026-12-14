@@ -9,6 +9,9 @@ type ResponsePolicy = {
   environment_default: number;
   max_output_bytes: number;
   safety_bytes: number;
+  oauth_writes_override: boolean | null;
+  oauth_writes_enabled: boolean;
+  oauth_writes_configurable: boolean;
 };
 
 type Mode = "environment" | "limited" | "uncapped";
@@ -79,6 +82,50 @@ function PolicyForm({ policy }: { policy: ResponsePolicy }) {
   );
 }
 
+function OAuthWritesForm({ policy }: { policy: ResponsePolicy }) {
+  const client = useQueryClient();
+  const current = policy.oauth_writes_override == null ? "environment" :
+    policy.oauth_writes_override ? "enabled" : "disabled";
+  const [mode, setMode] = useState(current);
+  const save = useMutation({
+    mutationFn: () => apiFetch<ResponsePolicy>("/deployment/mcp/oauth-writes", {
+      method: "PUT",
+      body: { enabled: mode === "environment" ? null : mode === "enabled" },
+    }),
+    onSuccess: (updated) => {
+      client.setQueryData(key, updated);
+      void client.invalidateQueries({ queryKey: ["mcp-connection-info"] });
+    },
+  });
+
+  return (
+    <form className="space-y-2 border-t border-[hsl(var(--border))] pt-3" onSubmit={(event) => {
+      event.preventDefault();
+      if (mode !== current) save.mutate();
+    }}>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="grid gap-1 text-sm">
+          OAuth write permissions
+          <Select value={mode} onChange={(event) => setMode(event.target.value)} disabled={save.isPending}>
+            <option value="environment">Use environment setting</option>
+            <option value="enabled">Allow users to grant write permissions</option>
+            <option value="disabled">Disable write permissions</option>
+          </Select>
+        </label>
+        <Button type="submit" disabled={mode === current || save.isPending} size="sm">
+          {save.isPending ? "Saving…" : "Save OAuth policy"}
+        </Button>
+      </div>
+      <p className="text-sm text-[hsl(var(--muted-foreground))]">
+        OAuth writes are {policy.oauth_writes_enabled ? "enabled" : "disabled"}.
+        Users choose individual permissions when connecting.
+      </p>
+      {save.isSuccess && <p role="status" className="text-sm">OAuth policy saved.</p>}
+      {save.isError && <ErrorState error={save.error} />}
+    </form>
+  );
+}
+
 export function McpResponsePolicyCard() {
   const policy = useQuery({
     queryKey: key,
@@ -90,8 +137,9 @@ export function McpResponsePolicyCard() {
 
   return (
     <Card className="space-y-3">
-      <h2 className="text-base font-semibold">Deployment MCP response policy</h2>
+      <h2 className="text-base font-semibold">Deployment MCP policy</h2>
       <PolicyForm policy={policy.data} />
+      {policy.data.oauth_writes_configurable && <OAuthWritesForm policy={policy.data} />}
     </Card>
   );
 }

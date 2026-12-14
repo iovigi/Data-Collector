@@ -197,7 +197,10 @@ def build_container(
         artifacts=artifacts,
         audit=audit_service,
     )
-    oauth_service = OAuthService(cfg, db)
+    mcp_response_settings = McpResponseSettings(db, cfg)
+    oauth_service = OAuthService(
+        cfg, db, local_write_policy=mcp_response_settings.oauth_writes_enabled
+    )
     saved_queries = SavedQueryService(
         db=db,
         collections=collection_service,
@@ -332,7 +335,7 @@ def build_container(
         job_queue=JobQueue(redis_mgr.client, jobs) if cfg.jobs_async else None,
         analytics=analytics,
         mcp_access=mcp_access,
-        mcp_response_settings=McpResponseSettings(db, cfg),
+        mcp_response_settings=mcp_response_settings,
         record_attachments=RecordAttachments(
             db, cfg, collection_service, api_keys, audit_service, auxiliary_cache
         ),

@@ -6,7 +6,9 @@ import base64
 import contextlib
 import hashlib
 import hmac
+import re
 import secrets
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
@@ -39,6 +41,7 @@ MCP_OAUTH_SCOPES: list[str] = [
     "export:read",
 ]
 SUPPORTED_OAUTH_SCOPES: frozenset[str] = frozenset(MCP_OAUTH_SCOPES)
+CHATGPT_CONNECTOR_CALLBACK = "https://chatgpt.com/connector_platform_oauth_redirect"
 DEFAULT_CLIENT_SCOPES: list[str] = ["workspace:read", "collection:read", "records:read"]
 WRITE_OAUTH_SCOPES: frozenset[str] = frozenset(
     {
@@ -53,6 +56,12 @@ GRANT_LAST_USED_THROTTLE = timedelta(seconds=60)
 def normalize_resource(value: str) -> str:
     """Compare resource indicators without a trailing slash (".../mcp" == ".../mcp/")."""
     return value.strip().rstrip("/")
+
+
+def is_chatgpt_callback(uri: str) -> bool:
+    return uri == CHATGPT_CONNECTOR_CALLBACK or bool(
+        re.fullmatch(r"https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]{1,256}", uri)
+    )
 
 
 def redirect_uri_matches(registered: str, requested: str) -> bool:
@@ -111,8 +120,12 @@ def parse_and_validate_scopes(raw_scope: str) -> list[str]:
 class OAuthService:
     """Builtin OAuth 2.1 provider and RS256/JWKS token verifier."""
 
-    def __init__(self, settings: Settings, db: Database[Any]) -> None:
+    def __init__(
+        self, settings: Settings, db: Database[Any], *,
+        local_write_policy: Callable[[], bool] | None = None,
+    ) -> None:
         self._settings = settings
+        self._local_write_policy = local_write_policy
         self._db = db
         self._clients = db.oauth_clients
         self._codes = db.oauth_codes
@@ -214,6 +227,11 @@ class OAuthService:
     def get_client(self, client_id: str) -> dict[str, Any] | None:
         return self._clients.find_one({"client_id": client_id})
 
+    def writes_enabled(self) -> bool:
+        if self._settings.oauth_mode == "builtin" and self._local_write_policy is not None:
+            return self._local_write_policy()
+        return self._settings.mcp_allow_writes
+
     def validate_authorize_request(
         self,
         *,
@@ -223,6 +241,7 @@ class OAuthService:
         code_challenge: str,
         code_challenge_method: str,
         resource: str | None = None,
+        chatgpt_consent: bool = False,
     ) -> tuple[dict[str, Any], list[str], str]:
         """Validate authorize request parameters and enforce client scope boundaries."""
         client = self.get_client(client_id)
@@ -242,6 +261,10 @@ class OAuthService:
 
         requested = parse_and_validate_scopes(raw_scope)
         client_allowed = set(client.get("allowed_scopes") or DEFAULT_CLIENT_SCOPES)
+        if chatgpt_consent and is_chatgpt_callback(redirect_uri):
+            # The known ChatGPT callback can receive a broader grant only after signed,
+            # workspace-bound interactive consent. Routine authorization retains DCR caps.
+            client_allowed = set(MCP_OAUTH_SCOPES)
         escalated = [s for s in requested if s not in client_allowed]
         if escalated:
             raise BadRequestError(
@@ -261,6 +284,7 @@ class OAuthService:
         code_challenge_method: str,
         resource: str | None = None,
         workspace_id: str | None = None,
+        chatgpt_consent: bool = False,
     ) -> str:
         """Issue a single-use authorization code bound to client, PKCE, resource, and scopes.
 
@@ -274,6 +298,7 @@ class OAuthService:
             code_challenge=code_challenge,
             code_challenge_method=code_challenge_method,
             resource=resource,
+            chatgpt_consent=chatgpt_consent and bool(workspace_id),
         )
         code = secrets.token_urlsafe(32)
         self._codes.insert_one(
@@ -585,7 +610,12 @@ class OAuthService:
             client_id=payload.get("client_id"),
             workspace_id=wid if isinstance(wid, str) and wid else None,
             is_mcp=is_mcp,
-            mcp_allow_writes=self._settings.mcp_allow_writes,
+            mcp_allow_writes=bool(parsed_scopes & WRITE_OAUTH_SCOPES)
+            and self.writes_enabled()
+            and (
+                self._settings.oauth_mode != "builtin" or bool(wid)
+                or self._settings.mcp_allow_writes
+            ),
             credential="oauth",
             token_id=jti if isinstance(jti, str) else None,
             grant_id=fam if isinstance(fam, str) else None,

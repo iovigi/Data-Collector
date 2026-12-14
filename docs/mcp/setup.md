@@ -32,7 +32,7 @@ Redirect URIs must be `https`, or `http` on a loopback address (any port, RFC 82
 native clients such as Claude Code. Unknown scopes such as `openid` or `offline_access` are ignored.
 
 The user signs in, then sees the consent screen: client name, where it returns to, the
-**workspace** it may access, the scopes in plain words, and whether it is read-only.
+**workspace** it may access, and a checkbox for each eligible read or write permission.
 
 | Sign in | Consent |
 |---|---|
@@ -40,8 +40,11 @@ The user signs in, then sees the consent screen: client name, where it returns t
 
 - The grant is bound to the chosen workspace (`wid` claim, kept on refresh); the client
   cannot see the user's other workspaces.
-- Write scopes are granted only if the user ticks *Also allow it to…* **and** the server
-  runs with `MCP_ALLOW_WRITES=true`; otherwise they are dropped.
+- Each write scope requires explicit selection and a role that permits it in the chosen
+  workspace. A deployment administrator can enable or disable builtin OAuth writes in
+  **Deployment MCP policy**. The default comes from `MCP_ALLOW_WRITES`.
+- ChatGPT can be given additional explicitly selected permissions even when it starts
+  OAuth with read-only scope hints. Each resulting token reports the permissions granted.
 - Connected clients are listed on the MCP page (last use, scopes) and can be disconnected;
   that revokes access and refresh tokens at once.
 

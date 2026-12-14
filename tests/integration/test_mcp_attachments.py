@@ -484,6 +484,19 @@ def test_deployment_settings_authorization_and_reset(tmp_path):
             is None
         )
         assert ctr.mcp_response_settings.limit() == settings.mcp_max_output_bytes
+        writes = route + "/oauth-writes"
+        assert client.put(writes, json={"enabled": True}, headers=user_headers).status_code == 403
+        invalid = client.put(writes, json={"enabled": "true"}, headers=admin_headers)
+        assert invalid.status_code == 422
+        assert client.put(
+            writes, json={"enabled": True}, headers=admin_headers
+        ).get_json()["oauth_writes_enabled"]
+        assert client.get(route, headers=admin_headers).get_json()["oauth_writes_override"] is True
+        assert ctr.mcp_response_settings.limit() == settings.mcp_max_output_bytes
+        assert client.put(
+            writes, json={"enabled": None}, headers=admin_headers
+        ).get_json()["oauth_writes_override"] is None
+
     ctr.close()
 
 

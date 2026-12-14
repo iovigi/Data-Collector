@@ -49,7 +49,9 @@ ul{padding-left:20px;margin:8px 0 16px}li{margin:4px 0;font-size:14px}
 label{display:block;font-size:13px;font-weight:600;margin:12px 0 4px}
 input[type=email],input[type=password],select{width:100%;box-sizing:border-box;padding:9px 10px;
 border:1px solid #c4c7cc;border-radius:8px;font-size:14px}
-.check{display:flex;gap:8px;align-items:flex-start;font-weight:400;margin-top:12px}
+.check{display:flex;gap:8px;align-items:flex-start;font-weight:400;margin:8px 0}
+fieldset{border:1px solid #dcdfe4;border-radius:8px;margin:16px 0;padding:4px 12px}
+legend{font-size:13px;font-weight:600}.check:has(input:disabled){opacity:.6}
 .row{display:flex;gap:8px;margin-top:20px}
 button{flex:1;padding:10px;border-radius:8px;border:1px solid #c4c7cc;background:#fff;
 font-size:14px;cursor:pointer}button.primary{background:#1a73e8;border-color:#1a73e8;color:#fff}
@@ -100,10 +102,13 @@ def render_signin(
     hidden: dict[str, str],
     csrf_token: str,
     error: str | None = None,
+    can_choose_additional: bool = False,
 ) -> str:
     is_write, level = access_level(scopes, writes_enabled)
     badge = f"<span class='badge {'rw' if is_write else 'ro'}'>{_e(level)}</span>"
     err = f"<p class='err'>{_e(error)}</p>" if error else ""
+    if can_choose_additional:
+        badge = "<span class='muted'>Choose access permissions after signing in.</span>"
     body = (
         "<h1>Authorize MCP Client</h1>"
         "<p class='muted'>Sign in to Data Collector to review and approve access.</p>"
@@ -133,46 +138,70 @@ def render_consent(
     scopes: list[str],
     writes_enabled: bool,
     workspaces: list[dict[str, Any]],
+    workspace_scopes: dict[str, set[str]],
+    workspace_id: str,
+    selected: set[str],
     ticket: str,
     csrf_token: str,
+    nonce: str,
+    error: str | None = None,
 ) -> str:
-    is_write, level = access_level(scopes, writes_enabled)
-    read_scopes = [s for s in scopes if s not in WRITE_OAUTH_SCOPES]
-    write_scopes = [s for s in scopes if s in WRITE_OAUTH_SCOPES]
+    allowed = workspace_scopes[workspace_id]
     options = "".join(
-        f"<option value='{_e(w['id'])}'>{_e(w['name'])} ({_e(w['slug'])}) · {_e(w['role'])}"
-        "</option>"
+        f"<option value='{_e(w['id'])}' "
+        f"data-scopes='{_e(' '.join(sorted(workspace_scopes[w['id']])))}'"
+        f"{' selected' if w['id'] == workspace_id else ''}>"
+        f"{_e(w['name'])} ({_e(w['slug'])}) · {_e(w['role'])}</option>"
         for w in workspaces
     )
-    write_block = ""
-    if is_write and write_scopes:
-        write_block = (
-            "<label class='check'><input type='checkbox' name='allow_writes' value='on'/>"
-            "<span>Also allow it to:<ul>"
-            f"{_scope_list(write_scopes)}</ul>Leave unchecked to keep this connection "
-            "read-only.</span></label>"
-        )
-    elif write_scopes:
-        write_block = (
-            "<p class='muted'>Requested write access is not available on this server; "
-            "the connection will be read-only.</p>"
-        )
-    badge = f"<span class='badge {'rw' if is_write else 'ro'}'>{_e(level)}</span>"
+
+    def scope_group(title: str, *, write: bool) -> str:
+        items = []
+        for scope in scopes:
+            if (scope in WRITE_OAUTH_SCOPES) != write:
+                continue
+            checked = " checked" if scope in selected and scope in allowed else ""
+            disabled = " disabled" if scope not in allowed else ""
+            items.append(
+                f"<label class='check'><input type='checkbox' name='grant_{_e(scope)}'"
+                f" value='on' data-permission='{_e(scope)}'{checked}{disabled}/>"
+                f"<span>{_e(SCOPE_WORDS.get(scope, scope))} "
+                f"<code>{_e(scope)}</code></span></label>"
+            )
+        return f"<fieldset><legend>{title}</legend>{''.join(items)}</fieldset>" if items else ""
+
+    notice = (
+        "<p class='muted'>Read-only: OAuth writes are disabled on this server. "
+        "A deployment administrator can enable them on the MCP settings page.</p>"
+        if not writes_enabled else ""
+    )
+    err = f"<p class='err' role='alert'>{_e(error)}</p>" if error else ""
     body = (
         "<h1>Allow access?</h1>"
         f"<p class='muted'>Signed in as {_e(email)}</p>"
         f"<p class='app'><strong>{_e(client_name)}</strong><br/>"
-        f"<span class='muted'>will return to <code>{_e(redirect_host)}</code></span></p>"
+        f"<span class='muted'>will return to <code>{_e(redirect_host)}</code></span></p>{err}"
         "<form method='post' action='/oauth/authorize'>"
-        f"{_hidden({'csrf_token': csrf_token, 'step': 'consent', 'ticket': ticket})}"
+        f"{_hidden({'csrf_token': csrf_token, 'step': 'consent', 'ticket': ticket,
+                    'scope_selection': 'individual'})}"
         "<label for='workspace_id'>Workspace it can access</label>"
         f"<select id='workspace_id' name='workspace_id' required>{options}</select>"
-        f"<p>It will be able to:</p><ul>{_scope_list(read_scopes)}</ul>"
-        f"{write_block}<p>{badge}</p>"
-        "<p class='muted'>You can disconnect it at any time in the admin, on the MCP page.</p>"
+        "<p class='muted'>Choose the individual permissions to grant. "
+        "Your workspace role determines which are available.</p>"
+        f"{scope_group('Read permissions', write=False)}"
+        f"{scope_group('Write permissions', write=True)}{notice}"
+        "<p class='muted'>You can disconnect this client at any time on the MCP page.</p>"
         "<div class='row'><button type='submit' name='consent' value='deny'>Deny</button>"
         "<button class='primary' type='submit' name='consent' value='approve'>Approve</button>"
         "</div></form>"
+        f"<script nonce='{_e(nonce)}'>"
+        "const workspace=document.getElementById('workspace_id');"
+        "workspace.addEventListener('change',()=>{"
+        "const allowed=new Set(workspace.selectedOptions[0].dataset.scopes.split(' '));"
+        "for(const input of document.querySelectorAll('input[data-permission]')){"
+        "input.disabled=!allowed.has(input.dataset.permission);"
+        "if(input.disabled)input.checked=false;"
+        "}});</script>"
     )
     return _page("Allow access?", body)
 

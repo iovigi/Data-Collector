@@ -32,6 +32,7 @@ from data_collector.api.schemas import (
     UpdateRecordRequest,
 )
 from data_collector.api.v1.data_sources import (
+    McpOAuthWritesRequest,
     McpResponseSettingsRequest,
     MongoSettingsRequest,
     SourceAppendRequest,
@@ -75,6 +76,7 @@ _MODELS: list[type[BaseModel]] = [
     SourceSettingsRequest,
     SourceAppendRequest,
     SourceFileRequest,
+    McpOAuthWritesRequest,
     McpResponseSettingsRequest,
     MongoSettingsRequest,
     PipelineDefinition,
@@ -103,6 +105,7 @@ _ENDPOINT_BODY_MAP: dict[str, str] = {
     "api_v1.data_sources_v1.change_source_index": "IndexChange",
     "api_v1.data_sources_v1.change_deployment_mongo": "MongoSettingsRequest",
     "api_v1.data_sources_v1.change_deployment_backup": "BackupPolicy",
+    "api_v1.data_sources_v1.change_deployment_oauth_writes": "McpOAuthWritesRequest",
     "api_v1.data_sources_v1.change_deployment_mcp": "McpResponseSettingsRequest",
     "api_v1.pipelines_v1.create_pipeline": "PipelineDefinition",
     "api_v1.pipelines_v1.submit_pipeline": "PipelineRunRequest",

@@ -125,6 +125,7 @@ class McpAccessService:
                 "token_endpoint": f"{base}/oauth/token" if builtin else None,
                 "dynamic_client_registration": builtin,
                 "pkce": "S256",
+                "writes_enabled": self._oauth.writes_enabled(),
             },
             "writes_enabled": self._settings.mcp_allow_writes,
             "default_scopes": list(DEFAULT_CLIENT_SCOPES),

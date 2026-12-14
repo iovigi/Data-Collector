@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectionCheckCard, TokensCard } from "@/app/w/[workspaceId]/mcp/page";
+import { McpResponsePolicyCard } from "@/components/McpResponsePolicyCard";
 
 const WID = "6b063983504ba8645c1c5beb";
 
@@ -79,4 +80,24 @@ describe("Test connection", () => {
     expect(screen.getByLabelText("passed")).toBeInTheDocument();
     expect(screen.getByLabelText("failed")).toBeInTheDocument();
   });
+});
+
+it("lets a deployment administrator enable OAuth writes independently of the response budget", async () => {
+  const policy = {
+    override: null, environment_default: 1048576, max_output_bytes: 1048576,
+    safety_bytes: 16777216, oauth_writes_override: null, oauth_writes_enabled: false,
+    oauth_writes_configurable: true,
+  };
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) =>
+    json(init?.method === "PUT" ? { ...policy, oauth_writes_override: true, oauth_writes_enabled: true } : policy)
+  );
+  wrap(<McpResponsePolicyCard />);
+  fireEvent.change(await screen.findByLabelText("OAuth write permissions"), {
+    target: { value: "enabled" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save OAuth policy" }));
+  expect(await screen.findByText("OAuth policy saved.")).toBeInTheDocument();
+  const post = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT")!;
+  expect(String(post[0])).toBe("/api/backend/deployment/mcp/oauth-writes");
+  expect(JSON.parse(String(post[1]?.body))).toEqual({ enabled: true });
 });
